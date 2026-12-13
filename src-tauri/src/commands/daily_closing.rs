@@ -1,0 +1,198 @@
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+use serde::{Deserialize, Serialize};
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyClosingSummary {
+    pub daily_closing_id: i32,
+    pub opening_cash_balance: String,
+    pub cash_sales_inflow: String,
+    pub cash_expenses_outflow: String,
+    /// الرصيد المتوقع فعلياً داخل درج الكاش فقط (دون التحويلات أو البطاقات)
+    pub expected_cash_in_drawer: String,
+    pub actual_cash_counted: Option<String>,
+    pub cash_difference: Option<String>,
+    /// إجمالي التحويلات البنكية (مفصول تماماً عن درج الكاش)
+    pub bank_transfer_total: String,
+    /// إجمالي مدفوعات البطاقات البنكية (مفصول تماماً عن درج الكاش)
+    pub card_payments_total: String,
+    pub total_non_cash: String,
+    pub total_revenue_all_channels: String,
+    pub status: String,
+}
+
+/// دالة حساب معادلة إغلاق اليومية وفصل الكاش عن التحويل والبطاقات بدقة عشرية
+pub fn compute_closing_math(
+    daily_closing_id: i32,
+    opening_cash: Decimal,
+    cash_inflow: Decimal,
+    cash_outflow: Decimal,
+    bank_transfer_total: Decimal,
+    card_payments_total: Decimal,
+    actual_cash_counted: Option<Decimal>,
+    status: &str,
+) -> DailyClosingSummary {
+    let expected_cash = (opening_cash + cash_inflow - cash_outflow).round_dp(2);
+    let total_non_cash = (bank_transfer_total + card_payments_total).round_dp(2);
+    let total_revenue = (cash_inflow + total_non_cash).round_dp(2);
+
+    let cash_diff = actual_cash_counted.map(|counted| (counted.round_dp(2) - expected_cash).round_dp(2));
+
+    DailyClosingSummary {
+        daily_closing_id,
+        opening_cash_balance: opening_cash.round_dp(2).to_string(),
+        cash_sales_inflow: cash_inflow.round_dp(2).to_string(),
+        cash_expenses_outflow: cash_outflow.round_dp(2).to_string(),
+        expected_cash_in_drawer: expected_cash.to_string(),
+        actual_cash_counted: actual_cash_counted.map(|c| c.round_dp(2).to_string()),
+        cash_difference: cash_diff.map(|d| d.to_string()),
+        bank_transfer_total: bank_transfer_total.round_dp(2).to_string(),
+        card_payments_total: card_payments_total.round_dp(2).to_string(),
+        total_non_cash: total_non_cash.to_string(),
+        total_revenue_all_channels: total_revenue.to_string(),
+        status: status.to_string(),
+    }
+}
+
+/// قراءة بيانات الوردية من PostgreSQL وحساب إغلاق اليومية مع فصل الكاش عن التحويل البنكي
+pub async fn calculate_daily_closing_db(
+    daily_closing_id: i32,
+    actual_cash_counted: Option<String>,
+    persist_close: bool,
+    closed_by_user_id: Option<i32>,
+    notes: Option<String>,
+) -> Result<DailyClosingSummary, String> {
+    let client = crate::db::connect_db().await?;
+
+    // 1. جلب بيانات الوردية المفتوحة
+    let shift_row = client
+        .query_opt(
+            "SELECT opening_cash_balance::text, status::text FROM daily_closings WHERE id = $1",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("خطأ في استعلام daily_closings: {}", e))?
+        .ok_or_else(|| format!("لم يتم العثور على وردية بالمعرّف {}", daily_closing_id))?;
+
+    let opening_str: String = shift_row.get(0);
+    let current_status: String = shift_row.get(1);
+    let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
+
+    // 2. حساب مقبوضات الفواتير مفصولة حسب طريقة الدفع (cash vs bank_transfer vs card)
+    let payment_rows = client
+        .query(
+            "SELECT pm.code, COALESCE(SUM(ip.amount), 0)::text
+             FROM invoice_payments ip
+             JOIN sales_invoices si ON si.id = ip.sales_invoice_id
+             JOIN payment_methods pm ON pm.id = ip.payment_method_id
+             WHERE si.daily_closing_id = $1 AND si.status != 'cancelled'
+             GROUP BY pm.code",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("خطأ في تجميع مدفوعات الفواتير: {}", e))?;
+
+    let mut cash_inflow = dec!(0);
+    let mut bank_transfer_total = dec!(0);
+    let mut card_payments_total = dec!(0);
+
+    for row in payment_rows {
+        let code: String = row.get(0);
+        let sum_str: String = row.get(1);
+        let amount = Decimal::from_str(&sum_str).unwrap_or(dec!(0));
+        match code.as_str() {
+            "cash" => cash_inflow += amount,
+            "bank_transfer" => bank_transfer_total += amount,
+            "card" => card_payments_total += amount,
+            _ => {}
+        }
+    }
+
+    // 3. حساب المصروفات/المسحوبات النقدية من خزينة الكاش فقط خلال هذه الوردية
+    let expense_row = client
+        .query_one(
+            "SELECT COALESCE(SUM(tt.amount), 0)::text
+             FROM treasury_transactions tt
+             JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
+             WHERE tt.daily_closing_id = $1
+               AND tt.tx_type = 'outflow'
+               AND ta.type = 'cash_box'",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("خطأ في حساب المصروفات النقدية: {}", e))?;
+
+    let cash_outflow_str: String = expense_row.get(0);
+    let cash_outflow = Decimal::from_str(&cash_outflow_str).unwrap_or(dec!(0));
+
+    let counted_dec = match actual_cash_counted {
+        Some(ref s) if !s.trim().is_empty() => Some(
+            Decimal::from_str(s.trim())
+                .map_err(|_| format!("قيمة جرد الكاش الفعلي غير صالحة: '{}'", s))?,
+        ),
+        _ => None,
+    };
+
+    let final_status = if persist_close { "closed" } else { &current_status };
+
+    let summary = compute_closing_math(
+        daily_closing_id,
+        opening_cash,
+        cash_inflow,
+        cash_outflow,
+        bank_transfer_total,
+        card_payments_total,
+        counted_dec,
+        final_status,
+    );
+
+    // 4. حفظ وتقفيل اليومية في قاعدة البيانات إذا طُلب الإغلاق الرسمي
+    if persist_close {
+        if current_status == "closed" {
+            return Err("هذه الوردية مغلقة بالفعل ولا يمكن إعادة إغلاقها.".to_string());
+        }
+        let counted_val = counted_dec.ok_or_else(|| {
+            "يجب إدخال مبلغ الكاش الفعلي المعدود في الدرج (actualCashCounted) لإتمام إغلاق اليومية."
+                .to_string()
+        })?;
+        let expected_dec = Decimal::from_str(&summary.expected_cash_in_drawer).unwrap_or(dec!(0));
+        let diff_dec = (counted_val - expected_dec).round_dp(2);
+        let total_sales_dec =
+            Decimal::from_str(&summary.total_revenue_all_channels).unwrap_or(dec!(0));
+
+        client
+            .execute(
+                "UPDATE daily_closings
+                 SET status = 'closed',
+                     closed_by_user_id = $2,
+                     expected_cash_total = $3,
+                     actual_cash_counted = $4,
+                     cash_difference = $5,
+                     total_bank_transfers = $6,
+                     total_card_payments = $7,
+                     total_sales = $8,
+                     total_expenses = $9,
+                     notes = COALESCE($10, notes),
+                     closed_at = NOW()
+                 WHERE id = $1",
+                &[
+                    &daily_closing_id,
+                    &closed_by_user_id,
+                    &expected_dec,
+                    &counted_val,
+                    &diff_dec,
+                    &bank_transfer_total,
+                    &card_payments_total,
+                    &total_sales_dec,
+                    &cash_outflow,
+                    &notes,
+                ],
+            )
+            .await
+            .map_err(|e| format!("فشل تحديث سجل إغلاق اليومية: {}", e))?;
+    }
+
+    Ok(summary)
+}

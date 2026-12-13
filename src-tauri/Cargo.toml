@@ -1,0 +1,28 @@
+[package]
+name = "tars-pos"
+version = "0.1.0"
+description = "Tars POS (تَرس POS) — Rust Core & Tauri Backend"
+authors = ["Tars POS Team"]
+edition = "2021"
+
+[lib]
+name = "tars_pos_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+desktop = ["dep:tauri"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dotenvy = "0.15"
+chrono = { version = "0.4", features = ["serde"] }
+rust_decimal = { version = "1.36", features = ["serde-with-str", "db-tokio-postgres"] }
+rust_decimal_macros = "1.36"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs"] }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
+tauri = { version = "2", features = [], optional = true }

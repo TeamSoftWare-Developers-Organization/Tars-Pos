@@ -1,0 +1,475 @@
+import {
+  pgTable,
+  pgEnum,
+  serial,
+  varchar,
+  text,
+  integer,
+  numeric,
+  boolean,
+  timestamp,
+  jsonb,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+
+// ==========================================
+// 1. Enums (الأنواع الثابتة)
+// ==========================================
+
+export const productTypeEnum = pgEnum("product_type", [
+  "spare_part", // قطعة غيار
+  "oil",        // زيت / سوائل
+  "accessory",  // إكسسوار / مستهلكات
+  "service",    // خدمة / مصنعية
+]);
+
+export const treasuryAccountTypeEnum = pgEnum("treasury_account_type", [
+  "cash_box",     // خزينة الكاش
+  "bank_account", // حساب بنكي / تحويل
+  "wallet",       // محفظة إلكترونية
+]);
+
+export const treasuryTxTypeEnum = pgEnum("treasury_tx_type", [
+  "inflow",   // قبض / إيداع
+  "outflow",  // صرف / سحب
+  "transfer", // تحويل بين الخزائن
+]);
+
+export const invoiceStatusEnum = pgEnum("invoice_status", [
+  "draft",     // مسودة
+  "completed", // مكتملة
+  "partial",   // مدفوعة جزئياً (آجل)
+  "credit",    // آجل بالكامل
+  "returned",  // مرتجع
+  "cancelled", // ملغاة
+]);
+
+export const stockMovementTypeEnum = pgEnum("stock_movement_type", [
+  "purchase",   // شراء / توريد
+  "sale",       // بيع
+  "return_in",  // مرتجع مبيعات (دخول للمخزن)
+  "return_out", // مرتجع مشتريات (خروج من المخزن)
+  "adjustment", // تسوية جردية
+  "transfer",   // تحويل مخزني
+]);
+
+export const shiftStatusEnum = pgEnum("shift_status", [
+  "open",   // وردية مفتوحة
+  "closed", // وردية مغلقة (إغلاق اليومية)
+]);
+
+// ==========================================
+// 2. الإعدادات والمستخدمون
+// ==========================================
+
+export const systemSettings = pgTable("system_settings", {
+  id: serial("id").primaryKey(),
+  key: varchar("key", { length: 100 }).notNull().unique(),
+  value: text("value").notNull(),
+  description: text("description"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  username: varchar("username", { length: 60 }).notNull().unique(),
+  fullName: varchar("full_name", { length: 120 }).notNull(),
+  passwordHash: text("password_hash").notNull(),
+  role: varchar("role", { length: 30 }).default("cashier").notNull(), // admin, manager, cashier, warehouse
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ==========================================
+// 3. الخزينة وطرق الدفع وإغلاق اليومية
+// ==========================================
+
+export const treasuryAccounts = pgTable("treasury_accounts", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 50 }).notNull().unique(), // e.g., MAIN_CASH, MAIN_BANK
+  name: varchar("name", { length: 120 }).notNull(),
+  type: treasuryAccountTypeEnum("type").notNull(), // cash_box | bank_account | wallet
+  currency: varchar("currency", { length: 10 }).default("EGP").notNull(),
+  balance: numeric("balance", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  accountNumber: varchar("account_number", { length: 100 }),
+  isDefault: boolean("is_default").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const paymentMethods = pgTable("payment_methods", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 50 }).notNull().unique(), // cash, bank_transfer, card
+  name: varchar("name", { length: 100 }).notNull(),
+  treasuryAccountId: integer("treasury_account_id")
+    .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+    .notNull(),
+  requiresReference: boolean("requires_reference").default(false).notNull(), // رقم إيصال التحويل أو البطاقة
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const dailyClosings = pgTable("daily_closings", {
+  id: serial("id").primaryKey(),
+  openedByUserId: integer("opened_by_user_id").references(() => users.id),
+  closedByUserId: integer("closed_by_user_id").references(() => users.id),
+  status: shiftStatusEnum("status").default("open").notNull(),
+  openingCashBalance: numeric("opening_cash_balance", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  expectedCashTotal: numeric("expected_cash_total", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  actualCashCounted: numeric("actual_cash_counted", { precision: 14, scale: 2 }),
+  cashDifference: numeric("cash_difference", { precision: 14, scale: 2 }).default("0.00"),
+  totalBankTransfers: numeric("total_bank_transfers", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalCardPayments: numeric("total_card_payments", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalSales: numeric("total_sales", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalExpenses: numeric("total_expenses", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  notes: text("notes"),
+  openedAt: timestamp("opened_at").defaultNow().notNull(),
+  closedAt: timestamp("closed_at"),
+});
+
+// ==========================================
+// 4. المخازن، التصنيفات، قطع الغيار والزيوت
+// ==========================================
+
+export const warehouses = pgTable("warehouses", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 50 }).notNull().unique(),
+  name: varchar("name", { length: 120 }).notNull(),
+  location: varchar("location", { length: 255 }),
+  isMain: boolean("is_main").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const categories = pgTable("categories", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 120 }).notNull().unique(),
+  parentId: integer("parent_id"),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const products = pgTable(
+  "products",
+  {
+    id: serial("id").primaryKey(),
+    sku: varchar("sku", { length: 80 }).notNull().unique(),
+    barcode: varchar("barcode", { length: 100 }),
+    oemNumber: varchar("oem_number", { length: 100 }), // رقم القطعة الأصلي OEM لقطع الغيار
+    name: varchar("name", { length: 200 }).notNull(),
+    productType: productTypeEnum("product_type").default("spare_part").notNull(),
+    categoryId: integer("category_id").references(() => categories.id, { onDelete: "set null" }),
+    brand: varchar("brand", { length: 100 }),
+
+    // خصائص خاصة بالزيوت وقطع الغيار
+    viscosityGrade: varchar("viscosity_grade", { length: 30 }), // مثل 5W-30, 10W-40, 20W-50
+    volumeLiters: numeric("volume_liters", { precision: 8, scale: 2 }), // حجم العبوة باللتر (1L, 4L, 5L, برميل 208L)
+    compatibleVehicles: jsonb("compatible_vehicles").$type<string[]>().default([]), // الموديلات المتوافقة
+    unit: varchar("unit", { length: 30 }).default("piece").notNull(), // piece, liter, carton, set
+
+    // التسعير والحدود
+    costPrice: numeric("cost_price", { precision: 12, scale: 2 }).default("0.00").notNull(),
+    sellingPrice: numeric("selling_price", { precision: 12, scale: 2 }).default("0.00").notNull(),
+    wholesalePrice: numeric("wholesale_price", { precision: 12, scale: 2 }),
+    minStockAlert: numeric("min_stock_alert", { precision: 12, scale: 2 }).default("5.00").notNull(),
+
+    isActive: boolean("is_active").default(true).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_products_barcode").on(table.barcode),
+    index("idx_products_oem").on(table.oemNumber),
+    index("idx_products_type").on(table.productType),
+  ]
+);
+
+export const warehouseStock = pgTable(
+  "warehouse_stock",
+  {
+    id: serial("id").primaryKey(),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "cascade" })
+      .notNull(),
+    productId: integer("product_id")
+      .references(() => products.id, { onDelete: "cascade" })
+      .notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 3 }).default("0.000").notNull(), // يدعم بيع الزيوت باللتر الكسري
+    shelfLocation: varchar("shelf_location", { length: 60 }), // موقع الرف في المخزن (مثال: A-12)
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_warehouse_product").on(table.warehouseId, table.productId),
+  ]
+);
+
+// ==========================================
+// 5. العملاء والموردون
+// ==========================================
+
+export const customers = pgTable("customers", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 150 }).notNull(),
+  phone: varchar("phone", { length: 40 }),
+  vehicleInfo: varchar("vehicle_info", { length: 200 }), // نوع وموديل سيارة العميل
+  creditLimit: numeric("credit_limit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  currentDebt: numeric("current_debt", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const suppliers = pgTable("suppliers", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 150 }).notNull(),
+  phone: varchar("phone", { length: 40 }),
+  companyName: varchar("company_name", { length: 150 }),
+  currentBalance: numeric("current_balance", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ==========================================
+// 6. فواتير المبيعات والمشتريات وحركة الخزينة والمخزون
+// ==========================================
+
+export const salesInvoices = pgTable(
+  "sales_invoices",
+  {
+    id: serial("id").primaryKey(),
+    invoiceNumber: varchar("invoice_number", { length: 50 }).notNull().unique(),
+    customerId: integer("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "restrict" })
+      .notNull(),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+
+    status: invoiceStatusEnum("status").default("completed").notNull(),
+    subtotal: numeric("subtotal", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    discountAmount: numeric("discount_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    taxAmount: numeric("tax_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    paidAmount: numeric("paid_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    remainingAmount: numeric("remaining_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_sales_invoices_created_at").on(table.createdAt),
+    index("idx_sales_invoices_status").on(table.status),
+  ]
+);
+
+export const salesInvoiceItems = pgTable("sales_invoice_items", {
+  id: serial("id").primaryKey(),
+  invoiceId: integer("invoice_id")
+    .references(() => salesInvoices.id, { onDelete: "cascade" })
+    .notNull(),
+  productId: integer("product_id")
+    .references(() => products.id, { onDelete: "restrict" })
+    .notNull(),
+  quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 2 }).notNull(), // لحساب هامش الربح الفعلي
+  unitPrice: numeric("unit_price", { precision: 12, scale: 2 }).notNull(),
+  discount: numeric("discount", { precision: 12, scale: 2 }).default("0.00").notNull(),
+  lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
+});
+
+// مدفوعات الفاتورة (لدعم الدفع المختلط: جزء كاش + جزء تحويل بنكي في نفس الفاتورة)
+export const invoicePayments = pgTable("invoice_payments", {
+  id: serial("id").primaryKey(),
+  salesInvoiceId: integer("sales_invoice_id")
+    .references(() => salesInvoices.id, { onDelete: "cascade" })
+    .notNull(),
+  paymentMethodId: integer("payment_method_id")
+    .references(() => paymentMethods.id, { onDelete: "restrict" })
+    .notNull(),
+  treasuryAccountId: integer("treasury_account_id")
+    .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+    .notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  referenceNumber: varchar("reference_number", { length: 120 }), // رقم مرجع التحويل البنكي أو البطاقة
+  paidAt: timestamp("paid_at").defaultNow().notNull(),
+});
+
+export const purchaseInvoices = pgTable("purchase_invoices", {
+  id: serial("id").primaryKey(),
+  invoiceNumber: varchar("invoice_number", { length: 50 }).notNull().unique(),
+  supplierId: integer("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  warehouseId: integer("warehouse_id")
+    .references(() => warehouses.id, { onDelete: "restrict" })
+    .notNull(),
+  createdByUserId: integer("created_by_user_id").references(() => users.id),
+  status: invoiceStatusEnum("status").default("completed").notNull(),
+  totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  paidAmount: numeric("paid_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  remainingAmount: numeric("remaining_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const purchaseInvoiceItems = pgTable("purchase_invoice_items", {
+  id: serial("id").primaryKey(),
+  purchaseInvoiceId: integer("purchase_invoice_id")
+    .references(() => purchaseInvoices.id, { onDelete: "cascade" })
+    .notNull(),
+  productId: integer("product_id")
+    .references(() => products.id, { onDelete: "restrict" })
+    .notNull(),
+  quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 2 }).notNull(),
+  lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
+});
+
+export const treasuryTransactions = pgTable(
+  "treasury_transactions",
+  {
+    id: serial("id").primaryKey(),
+    treasuryAccountId: integer("treasury_account_id")
+      .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+      .notNull(),
+    paymentMethodId: integer("payment_method_id").references(() => paymentMethods.id),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id),
+    txType: treasuryTxTypeEnum("tx_type").notNull(), // inflow | outflow | transfer
+    category: varchar("category", { length: 60 }).notNull(), // sales, purchase, expense, customer_payment, transfer
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    balanceAfter: numeric("balance_after", { precision: 14, scale: 2 }).notNull(),
+    referenceType: varchar("reference_type", { length: 50 }), // sales_invoice, purchase_invoice, manual
+    referenceId: integer("reference_id"),
+    externalRefNumber: varchar("external_ref_number", { length: 120 }),
+    description: text("description"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_treasury_tx_account_date").on(table.treasuryAccountId, table.createdAt),
+  ]
+);
+
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: serial("id").primaryKey(),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "restrict" })
+      .notNull(),
+    productId: integer("product_id")
+      .references(() => products.id, { onDelete: "restrict" })
+      .notNull(),
+    movementType: stockMovementTypeEnum("movement_type").notNull(),
+    quantityChange: numeric("quantity_change", { precision: 12, scale: 3 }).notNull(), // موجب للإضافة، سالب للخصم
+    quantityAfter: numeric("quantity_after", { precision: 12, scale: 3 }).notNull(),
+    referenceType: varchar("reference_type", { length: 50 }), // sales_invoice, purchase_invoice, adjustment
+    referenceId: integer("reference_id"),
+    notes: text("notes"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_stock_movements_product_date").on(table.productId, table.createdAt),
+  ]
+);
+
+// ==========================================
+// 7. سجل تنبؤات وتوصيات الذكاء الاصطناعي المحلي
+// ==========================================
+
+export const aiInsights = pgTable("ai_insights", {
+  id: serial("id").primaryKey(),
+  insightType: varchar("insight_type", { length: 60 }).notNull(), // reorder_forecast, anomaly_detection, margin_alert
+  productId: integer("product_id").references(() => products.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 200 }).notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  isResolved: boolean("is_resolved").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ==========================================
+// 8. العلاقات (Drizzle Relations) للاستعلامات الموثّقة
+// ==========================================
+
+export const treasuryAccountsRelations = relations(treasuryAccounts, ({ many }) => ({
+  paymentMethods: many(paymentMethods),
+  transactions: many(treasuryTransactions),
+}));
+
+export const paymentMethodsRelations = relations(paymentMethods, ({ one }) => ({
+  treasuryAccount: one(treasuryAccounts, {
+    fields: [paymentMethods.treasuryAccountId],
+    references: [treasuryAccounts.id],
+  }),
+}));
+
+export const productsRelations = relations(products, ({ one, many }) => ({
+  category: one(categories, {
+    fields: [products.categoryId],
+    references: [categories.id],
+  }),
+  warehouseStocks: many(warehouseStock),
+  stockMovements: many(stockMovements),
+}));
+
+export const warehousesRelations = relations(warehouses, ({ many }) => ({
+  stocks: many(warehouseStock),
+  stockMovements: many(stockMovements),
+}));
+
+export const warehouseStockRelations = relations(warehouseStock, ({ one }) => ({
+  warehouse: one(warehouses, {
+    fields: [warehouseStock.warehouseId],
+    references: [warehouses.id],
+  }),
+  product: one(products, {
+    fields: [warehouseStock.productId],
+    references: [products.id],
+  }),
+}));
+
+export const salesInvoicesRelations = relations(salesInvoices, ({ one, many }) => ({
+  customer: one(customers, {
+    fields: [salesInvoices.customerId],
+    references: [customers.id],
+  }),
+  warehouse: one(warehouses, {
+    fields: [salesInvoices.warehouseId],
+    references: [warehouses.id],
+  }),
+  dailyClosing: one(dailyClosings, {
+    fields: [salesInvoices.dailyClosingId],
+    references: [dailyClosings.id],
+  }),
+  items: many(salesInvoiceItems),
+  payments: many(invoicePayments),
+}));
+
+export const salesInvoiceItemsRelations = relations(salesInvoiceItems, ({ one }) => ({
+  invoice: one(salesInvoices, {
+    fields: [salesInvoiceItems.invoiceId],
+    references: [salesInvoices.id],
+  }),
+  product: one(products, {
+    fields: [salesInvoiceItems.productId],
+    references: [products.id],
+  }),
+}));
+
+export const invoicePaymentsRelations = relations(invoicePayments, ({ one }) => ({
+  invoice: one(salesInvoices, {
+    fields: [invoicePayments.salesInvoiceId],
+    references: [salesInvoices.id],
+  }),
+  paymentMethod: one(paymentMethods, {
+    fields: [invoicePayments.paymentMethodId],
+    references: [paymentMethods.id],
+  }),
+  treasuryAccount: one(treasuryAccounts, {
+    fields: [invoicePayments.treasuryAccountId],
+    references: [treasuryAccounts.id],
+  }),
+}));

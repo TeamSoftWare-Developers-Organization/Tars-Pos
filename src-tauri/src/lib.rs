@@ -1,0 +1,178 @@
+pub mod commands;
+pub mod db;
+
+use commands::backup_and_ai::{
+    invoke_python_ai_engine, run_database_backup, AiEngineResult, BackupResult,
+};
+use commands::daily_closing::{calculate_daily_closing_db, DailyClosingSummary};
+use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
+
+// ==========================================
+// أوامر Tauri الرسمية (تُفعّل مع feature = "desktop")
+// ==========================================
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn verify_invoice(request: InvoiceAuditRequest) -> Result<InvoiceAuditReport, String> {
+    verify_invoice_with_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn calculate_daily_closing(
+    daily_closing_id: i32,
+    actual_cash_counted: Option<String>,
+) -> Result<DailyClosingSummary, String> {
+    calculate_daily_closing_db(daily_closing_id, actual_cash_counted, false, None, None).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn close_daily_shift(
+    daily_closing_id: i32,
+    actual_cash_counted: String,
+    closed_by_user_id: Option<i32>,
+    notes: Option<String>,
+) -> Result<DailyClosingSummary, String> {
+    calculate_daily_closing_db(
+        daily_closing_id,
+        Some(actual_cash_counted),
+        true,
+        closed_by_user_id,
+        notes,
+    )
+    .await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_database_backup() -> Result<BackupResult, String> {
+    run_database_backup().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn run_local_ai_engine(task: Option<String>) -> Result<AiEngineResult, String> {
+    invoke_python_ai_engine(task).await
+}
+
+#[cfg(feature = "desktop")]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            verify_invoice,
+            calculate_daily_closing,
+            close_daily_shift,
+            create_database_backup,
+            run_local_ai_engine,
+        ])
+        .run(tauri::generate_context!())
+        .expect("خطأ أثناء تشغيل تطبيق Tars POS عبر Tauri");
+}
+
+// ==========================================
+// اختبارات الوحدة الصارمة لنواة Tars POS المالية
+// ==========================================
+#[cfg(test)]
+mod tests {
+    use super::commands::daily_closing::compute_closing_math;
+    use super::commands::invoice_audit::{
+        evaluate_invoice, InvoiceAuditRequest, InvoiceItemInput, InvoicePaymentInput,
+    };
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn test_invoice_audit_separates_cash_and_bank_and_checks_30_percent() {
+        let req = InvoiceAuditRequest {
+            items: vec![
+                InvoiceItemInput {
+                    product_id: 1,
+                    product_name: "زيت محرك تخليقي 5W-30 (4 لتر)".to_string(),
+                    quantity: "2.000".to_string(),
+                    unit_cost: "500.00".to_string(),
+                    unit_price: "700.00".to_string(), // هامش الربح 40% (> 30%)
+                    discount: "0.00".to_string(),
+                },
+                InvoiceItemInput {
+                    product_id: 2,
+                    product_name: "فلتر زيت أصلي OEM".to_string(),
+                    quantity: "1.000".to_string(),
+                    unit_cost: "100.00".to_string(),
+                    unit_price: "150.00".to_string(), // هامش الربح 50% (> 30%)
+                    discount: "0.00".to_string(),
+                },
+            ],
+            discount_amount: "50.00".to_string(),
+            tax_amount: "0.00".to_string(),
+            reported_total_amount: "1500.00".to_string(), // (1400 + 150) - 50 = 1500
+            payments: vec![
+                InvoicePaymentInput {
+                    payment_method_code: "cash".to_string(),
+                    amount: "900.00".to_string(),
+                    reference_number: None,
+                },
+                InvoicePaymentInput {
+                    payment_method_code: "bank_transfer".to_string(),
+                    amount: "600.00".to_string(),
+                    reference_number: Some("INSTA-998877".to_string()),
+                },
+            ],
+            customer_current_debt: Some("0.00".to_string()),
+            customer_credit_limit: Some("5000.00".to_string()),
+        };
+
+        let report = evaluate_invoice(&req, dec!(30), dec!(30));
+        assert!(report.is_valid, "Errors: {:?}", report.errors);
+        assert_eq!(report.calculated_total, "1500.00");
+        assert_eq!(report.cash_paid, "900.00");
+        assert_eq!(report.bank_transfer_paid, "600.00");
+        assert_eq!(report.remaining_credit, "0.00");
+        assert!(report.warnings.is_empty(), "Warnings: {:?}", report.warnings);
+    }
+
+    #[test]
+    fn test_bank_transfer_requires_reference_and_low_margin_warns() {
+        let req = InvoiceAuditRequest {
+            items: vec![InvoiceItemInput {
+                product_id: 3,
+                product_name: "تيل فرامل أمامي".to_string(),
+                quantity: "1".to_string(),
+                unit_cost: "1000.00".to_string(),
+                unit_price: "1150.00".to_string(), // هامش 15% فقط (< 30%)
+                discount: "0.00".to_string(),
+            }],
+            discount_amount: "0.00".to_string(),
+            tax_amount: "0.00".to_string(),
+            reported_total_amount: "1150.00".to_string(),
+            payments: vec![InvoicePaymentInput {
+                payment_method_code: "bank_transfer".to_string(),
+                amount: "500.00".to_string(),
+                reference_number: None, // مفقود! يجب أن يرفض
+            }],
+            customer_current_debt: None,
+            customer_credit_limit: None,
+        };
+
+        let report = evaluate_invoice(&req, dec!(30), dec!(30));
+        assert!(!report.is_valid);
+        assert_eq!(report.warnings.len(), 2); // تحذير هامش أقل من 30% + تحذير نسبة الآجل فوق 30%
+    }
+
+    #[test]
+    fn test_daily_closing_separates_cash_drawer_from_transfers() {
+        let summary = compute_closing_math(
+            1,
+            dec!(1000.00), // رصيد افتتاحي في الدرج
+            dec!(4500.00), // مبيعات كاش
+            dec!(300.00),  // مصروفات كاش
+            dec!(2800.00), // تحويلات بنكية (لا تدخل الدرج!)
+            dec!(1200.00), // مدفوعات بطاقة (لا تدخل الدرج!)
+            Some(dec!(5180.00)), // جرد فعلي للكاش (عجز -20)
+            "closed",
+        );
+
+        // المتوقع في الدرج = 1000 + 4500 - 300 = 5200.00
+        assert_eq!(summary.expected_cash_in_drawer, "5200.00");
+        assert_eq!(summary.cash_difference.as_deref(), Some("-20.00"));
+        assert_eq!(summary.bank_transfer_total, "2800.00");
+        assert_eq!(summary.card_payments_total, "1200.00");
+        assert_eq!(summary.total_non_cash, "4000.00");
+        // إجمالي مبيعات اليوم بكل القنوات = 4500 كاش + 4000 غير نقدي = 8500.00
+        assert_eq!(summary.total_revenue_all_channels, "8500.00");
+    }
+}

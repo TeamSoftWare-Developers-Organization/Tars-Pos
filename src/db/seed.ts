@@ -1,0 +1,130 @@
+import "dotenv/config";
+import { db, pool } from "./index";
+import {
+  treasuryAccounts,
+  paymentMethods,
+  systemSettings,
+  warehouses,
+} from "./schema";
+
+async function seed() {
+  console.log("🚀 بدء زراعة البيانات الأساسية لنظام Tars POS (تَرس POS)...");
+
+  await db.transaction(async (tx) => {
+    // 1. إضافة حسابات الخزينة الأساسية (فصل الكاش عن التحويل البنكي)
+    const insertedAccounts = await tx
+      .insert(treasuryAccounts)
+      .values([
+        {
+          code: "MAIN_CASH",
+          name: "خزينة الكاش الرئيسية",
+          type: "cash_box",
+          currency: "EGP",
+          balance: "0.00",
+          isDefault: true,
+          isActive: true,
+        },
+        {
+          code: "MAIN_BANK",
+          name: "حساب التحويل / البنك الرئيسي",
+          type: "bank_account",
+          currency: "EGP",
+          balance: "0.00",
+          isDefault: false,
+          isActive: true,
+        },
+      ])
+      .onConflictDoUpdate({
+        target: treasuryAccounts.code,
+        set: { isActive: true },
+      })
+      .returning();
+
+    const cashAccount = insertedAccounts.find((a) => a.code === "MAIN_CASH");
+    const bankAccount = insertedAccounts.find((a) => a.code === "MAIN_BANK");
+
+    if (!cashAccount || !bankAccount) {
+      throw new Error("تعذر استرجاع حسابات الخزينة الأساسية بعد الإدراج.");
+    }
+
+    console.log("✅ تم تجهيز حسابات الخزينة (cash_box & bank_account).");
+
+    // 2. إضافة طرق الدفع الافتراضية وربط كل طريقة بالخزينة المخصصة لها
+    await tx
+      .insert(paymentMethods)
+      .values([
+        {
+          code: "cash",
+          name: "كاش (نقدي)",
+          treasuryAccountId: cashAccount.id,
+          requiresReference: false,
+          isActive: true,
+        },
+        {
+          code: "bank_transfer",
+          name: "تحويل بنكي / إنستاباي",
+          treasuryAccountId: bankAccount.id,
+          requiresReference: true,
+          isActive: true,
+        },
+        {
+          code: "card",
+          name: "بطاقة بنكية (فيزا / مدى)",
+          treasuryAccountId: bankAccount.id,
+          requiresReference: true,
+          isActive: true,
+        },
+      ])
+      .onConflictDoNothing({ target: paymentMethods.code });
+
+    console.log("✅ تم تجهيز طرق الدفع الافتراضية (كاش، تحويل بنكي، بطاقة).");
+
+    // 3. إضافة إعدادات النظام الأساسية (بما فيها نسبة 30%)
+    await tx
+      .insert(systemSettings)
+      .values([
+        {
+          key: "app_name",
+          value: "Tars POS (تَرس POS)",
+          description: "الاسم الرسمي للنظام",
+        },
+        {
+          key: "target_profit_margin_percent",
+          value: "30",
+          description: "نسبة هامش الربح المستهدفة افتراضياً (30%)",
+        },
+        {
+          key: "max_credit_ratio",
+          value: "30",
+          description: "الحد الأقصى لنسبة المبيعات الآجلة المسموح بها (30%)",
+        },
+      ])
+      .onConflictDoNothing({ target: systemSettings.key });
+
+    console.log("✅ تم إدراج إعدادات النظام ونسبة 30% في system_settings.");
+
+    // 4. إضافة المخزن الرئيسي الافتراضي
+    await tx
+      .insert(warehouses)
+      .values({
+        code: "WH_MAIN",
+        name: "المخزن الرئيسي (قطع الغيار والزيوت)",
+        isMain: true,
+        isActive: true,
+      })
+      .onConflictDoNothing({ target: warehouses.code });
+
+    console.log("✅ تم تجهيز المخزن الرئيسي الافتراضي.");
+  });
+
+  console.log("🎉 اكتملت عملية الزراعة (Seed) بنجاح!");
+}
+
+seed()
+  .catch((err) => {
+    console.error("❌ خطأ أثناء إدخال البيانات الأساسية:", err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await pool.end();
+  });
