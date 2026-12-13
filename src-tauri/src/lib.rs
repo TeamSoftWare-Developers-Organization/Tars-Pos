@@ -2,7 +2,8 @@ pub mod commands;
 pub mod db;
 
 use commands::backup_and_ai::{
-    invoke_python_ai_engine, run_database_backup, AiEngineResult, BackupResult,
+    invoke_python_ai_engine, restore_database_backup_file, run_database_backup, AiEngineResult,
+    BackupResult,
 };
 use commands::daily_closing::{calculate_daily_closing_db, DailyClosingSummary};
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
@@ -47,6 +48,11 @@ pub async fn create_database_backup() -> Result<BackupResult, String> {
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn restore_database_backup(file_path: String) -> Result<String, String> {
+    restore_database_backup_file(file_path).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn run_local_ai_engine(task: Option<String>) -> Result<AiEngineResult, String> {
     invoke_python_ai_engine(task).await
 }
@@ -59,6 +65,7 @@ pub fn run() {
             calculate_daily_closing,
             close_daily_shift,
             create_database_backup,
+            restore_database_backup,
             run_local_ai_engine,
         ])
         .run(tauri::generate_context!())

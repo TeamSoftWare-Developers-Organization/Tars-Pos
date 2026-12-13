@@ -56,8 +56,8 @@ def save_insight_via_psql(
     type_safe = insight_type.replace("'", "''")
     prod_val = str(int(product_id)) if product_id is not None else "NULL"
     sql = (
-        "INSERT INTO ai_insights (insight_type, product_id, title, payload) "
-        f"VALUES ('{type_safe}', {prod_val}, '{title_safe}', '{payload_json}'::jsonb);"
+        "INSERT INTO ai_insights_predictions (insight_type, product_id, title, payload, confidence_score) "
+        f"VALUES ('{type_safe}', {prod_val}, '{title_safe}', '{payload_json}'::jsonb, 90.00);"
     )
     subprocess.run(
         ["psql", database_url, "-X", "-q", "-c", sql],

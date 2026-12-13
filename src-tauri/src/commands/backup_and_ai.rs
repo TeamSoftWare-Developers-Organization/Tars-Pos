@@ -25,7 +25,26 @@ pub struct AiEngineResult {
     pub recommendations: Vec<serde_json::Value>,
 }
 
-/// تشغيل النسخ الاحتياطي المحلي لقاعدة بيانات tars_pos_db عبر pg_dump وحفظها في TARS_BACKUP_DIR
+/// تسجيل نتيجة النسخ الاحتياطي أو الاستعادة في جدول backup_logs
+async fn log_backup_event(
+    file_path: &str,
+    file_size_bytes: i32,
+    status: &str,
+    engine: &str,
+    message: &str,
+) {
+    if let Ok(client) = crate::db::connect_db().await {
+        let _ = client
+            .execute(
+                "INSERT INTO backup_logs (file_path, file_size_bytes, status, engine, message)
+                 VALUES ($1, $2, $3::backup_status, $4, $5)",
+                &[&file_path, &file_size_bytes, &status, &engine, &message],
+            )
+            .await;
+    }
+}
+
+/// تشغيل النسخ الاحتياطي المحلي لقاعدة بيانات tars_pos_db عبر pg_dump وحفظها في TARS_BACKUP_DIR مع تسجيلها في backup_logs
 pub async fn run_database_backup() -> Result<BackupResult, String> {
     let _ = dotenvy::dotenv();
     let database_url = env::var("DATABASE_URL")
@@ -56,21 +75,61 @@ pub async fn run_database_backup() -> Result<BackupResult, String> {
         .map_err(|e| format!("تعذر تشغيل أداة pg_dump (تأكد من تثبيت PostgreSQL client): {}", e))?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("فشل النسخ الاحتياطي عبر pg_dump: {}", stderr.trim()));
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let err_msg = format!("فشل النسخ الاحتياطي عبر pg_dump: {}", stderr);
+        log_backup_event(&file_path_str, 0, "failed", "pg_dump", &err_msg).await;
+        return Err(err_msg);
     }
 
     let metadata = fs::metadata(&file_path)
         .await
         .map_err(|e| format!("تم النسخ ولكن تعذر قراءة معلومات الملف: {}", e))?;
 
+    let msg = format!("تم إنشاء النسخة الاحتياطية لنظام Tars POS بنجاح ({})", filename);
+    log_backup_event(
+        &file_path_str,
+        metadata.len() as i32,
+        "success",
+        "pg_dump",
+        &msg,
+    )
+    .await;
+
     Ok(BackupResult {
         success: true,
         file_path: file_path_str,
         file_size_bytes: metadata.len(),
         created_at: now.to_rfc3339(),
-        message: format!("تم إنشاء النسخة الاحتياطية لنظام Tars POS بنجاح ({})", filename),
+        message: msg,
     })
+}
+
+/// استعادة نسخة احتياطية عبر psql وتسجيل العملية في backup_logs
+pub async fn restore_database_backup_file(file_path: String) -> Result<String, String> {
+    let _ = dotenvy::dotenv();
+    let database_url = env::var("DATABASE_URL")
+        .map_err(|_| "متغير DATABASE_URL غير مضبوط في البيئة.".to_string())?;
+
+    let output = Command::new("psql")
+        .arg(&database_url)
+        .arg("-v")
+        .arg("ON_ERROR_STOP=1")
+        .arg("-f")
+        .arg(&file_path)
+        .output()
+        .await
+        .map_err(|e| format!("تعذر تشغيل أداة psql للاستعادة: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let err_msg = format!("فشل استعادة النسخة الاحتياطية: {}", stderr);
+        log_backup_event(&file_path, 0, "failed", "psql", &err_msg).await;
+        return Err(err_msg);
+    }
+
+    let msg = format!("تمت استعادة قاعدة البيانات بنجاح من: {}", file_path);
+    log_backup_event(&file_path, 0, "success", "psql", &msg).await;
+    Ok(msg)
 }
 
 /// تشغيل محرك الذكاء الاصطناعي المحلي بـ Python (TARS_AI_SCRIPT_PATH) وقراءة توصياته بصيغة JSON

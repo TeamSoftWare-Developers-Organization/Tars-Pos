@@ -60,6 +60,17 @@ export const shiftStatusEnum = pgEnum("shift_status", [
   "closed", // وردية مغلقة (إغلاق اليومية)
 ]);
 
+export const periodicInventoryStatusEnum = pgEnum("periodic_inventory_status", [
+  "in_progress", // قيد الجرد
+  "completed",   // مكتمل وتمت تسوية الفروقات
+  "cancelled",   // ملغى
+]);
+
+export const backupStatusEnum = pgEnum("backup_status", [
+  "success", // ناجح
+  "failed",  // فاشل
+]);
+
 // ==========================================
 // 2. الإعدادات والمستخدمون
 // ==========================================
@@ -377,8 +388,57 @@ export const stockMovements = pgTable(
 );
 
 // ==========================================
-// 7. سجل تنبؤات وتوصيات الذكاء الاصطناعي المحلي
+// 7. الجرد الدوري والفروقات، سجل النسخ الاحتياطي، وتوقعات الذكاء الاصطناعي
 // ==========================================
+
+export const periodicInventories = pgTable("periodic_inventories", {
+  id: serial("id").primaryKey(),
+  warehouseId: integer("warehouse_id")
+    .references(() => warehouses.id, { onDelete: "restrict" })
+    .notNull(),
+  conductedByUserId: integer("conducted_by_user_id").references(() => users.id),
+  status: periodicInventoryStatusEnum("status").default("in_progress").notNull(),
+  totalVarianceValue: numeric("total_variance_value", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  notes: text("notes"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+});
+
+export const periodicInventoryItems = pgTable("periodic_inventory_items", {
+  id: serial("id").primaryKey(),
+  inventoryId: integer("inventory_id")
+    .references(() => periodicInventories.id, { onDelete: "cascade" })
+    .notNull(),
+  productId: integer("product_id")
+    .references(() => products.id, { onDelete: "restrict" })
+    .notNull(),
+  systemQuantity: numeric("system_quantity", { precision: 12, scale: 3 }).notNull(),
+  actualQuantity: numeric("actual_quantity", { precision: 12, scale: 3 }).notNull(),
+  varianceQuantity: numeric("variance_quantity", { precision: 12, scale: 3 }).notNull(), // الفعلي - النظامي
+  varianceValue: numeric("variance_value", { precision: 14, scale: 2 }).notNull(),
+  notes: text("notes"),
+});
+
+export const backupLogs = pgTable("backup_logs", {
+  id: serial("id").primaryKey(),
+  filePath: text("file_path").notNull(),
+  fileSizeBytes: integer("file_size_bytes").default(0).notNull(),
+  status: backupStatusEnum("status").default("success").notNull(),
+  engine: varchar("engine", { length: 30 }).default("pg_dump").notNull(),
+  message: text("message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const aiInsightsPredictions = pgTable("ai_insights_predictions", {
+  id: serial("id").primaryKey(),
+  insightType: varchar("insight_type", { length: 60 }).notNull(), // reorder_forecast, anomaly_detection, margin_alert, credit_ratio_alert
+  productId: integer("product_id").references(() => products.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 200 }).notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  confidenceScore: numeric("confidence_score", { precision: 5, scale: 2 }).default("85.00").notNull(),
+  isResolved: boolean("is_resolved").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
 
 export const aiInsights = pgTable("ai_insights", {
   id: serial("id").primaryKey(),
