@@ -1,5 +1,3 @@
-import "dotenv/config";
-
 /**
  * واجهات وأوامر الربط مع نواة Rust (Tauri Commands) في مشروع Tars POS
  */
@@ -7,10 +5,10 @@ import "dotenv/config";
 export interface InvoiceItemInput {
   productId: number;
   productName: string;
-  quantity: string;  // Decimal string (مثلاً "4.500" لتر زيت)
-  unitCost: string;  // سعر التكلفة
+  quantity: string; // Decimal string (مثلاً "4.500" لتر زيت)
+  unitCost: string; // سعر التكلفة
   unitPrice: string; // سعر البيع
-  discount: string;  // خصم السطر
+  discount: string; // خصم السطر
 }
 
 export interface InvoicePaymentInput {
@@ -53,16 +51,124 @@ export interface DailyClosingSummary {
   dailyClosingId: number;
   openingCashBalance: string;
   cashSalesInflow: string;
+  cashReceiptsInflow: string;
   cashExpensesOutflow: string;
   expectedCashInDrawer: string;
   actualCashCounted: string | null;
   cashDifference: string | null;
   // مفصولة تماماً عن درج الكاش
   bankTransferTotal: string;
+  bankReceiptsInflow: string;
   cardPaymentsTotal: string;
   totalNonCash: string;
   totalRevenueAllChannels: string;
   status: string;
+}
+
+export interface SaleItemInput {
+  productId: number;
+  quantity: string;
+  unitPrice: string;
+  discount?: string;
+}
+
+export interface SalePaymentInput {
+  paymentMethodCode: "cash" | "bank_transfer" | "card";
+  amount: string;
+  referenceNumber?: string | null;
+}
+
+export interface CreateSalesInvoiceRequest {
+  customerId?: number | null;
+  warehouseId?: number | null;
+  dailyClosingId?: number | null;
+  createdByUserId?: number | null;
+  discountAmount?: string;
+  taxAmount?: string;
+  notes?: string | null;
+  items: SaleItemInput[];
+  payments: SalePaymentInput[];
+}
+
+export interface CreateSalesInvoiceResult {
+  invoiceId: number;
+  invoiceNumber: string;
+  dailyClosingId: number;
+  journalEntryId: number;
+  journalEntryNumber: string;
+  status: string;
+  totalAmount: string;
+  paidAmount: string;
+  cashPaid: string;
+  bankTransferPaid: string;
+  cardPaid: string;
+  remainingCredit: string;
+}
+
+export interface CreateCustomerReceiptRequest {
+  customerId: number;
+  paymentMethodCode: "cash" | "bank_transfer";
+  amount: string;
+  referenceNumber?: string | null;
+  notes?: string | null;
+  dailyClosingId?: number | null;
+  createdByUserId?: number | null;
+}
+
+export interface CreateCustomerReceiptResult {
+  receiptId: number;
+  receiptNumber: string;
+  customerId: number;
+  dailyClosingId: number;
+  journalEntryId: number;
+  amount: string;
+  newCustomerDebt: string;
+  paymentMethodCode: string;
+}
+
+export interface CustomerDebtDto {
+  id: number;
+  name: string;
+  phone: string | null;
+  vehicleInfo: string | null;
+  creditLimit: string;
+  currentDebt: string;
+  availableCredit: string;
+}
+
+export interface CustomerStatementEntryDto {
+  entryType: "invoice" | "receipt" | string;
+  referenceNumber: string;
+  createdAt: string;
+  debit: string;
+  credit: string;
+  paymentMethod: string | null;
+  notes: string | null;
+}
+
+export interface PosProductDto {
+  id: number;
+  sku: string;
+  name: string;
+  productType: string;
+  unit: string;
+  costPrice: string;
+  sellingPrice: string;
+  stockQuantity: string;
+}
+
+export interface OpenShiftDto {
+  id: number;
+  openingCashBalance: string;
+  status: string;
+  openedAt: string;
+}
+
+export interface PosBootstrapData {
+  openShift: OpenShiftDto | null;
+  products: PosProductDto[];
+  customers: CustomerDebtDto[];
+  defaultWarehouseId: number;
 }
 
 export interface BackupResult {

@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { db, pool } from "./index";
 import {
+  accounts,
   treasuryAccounts,
   paymentMethods,
   systemSettings,
@@ -115,6 +116,21 @@ async function seed() {
       .onConflictDoNothing({ target: warehouses.code });
 
     console.log("✅ تم تجهيز المخزن الرئيسي الافتراضي.");
+
+    // 5. إضافة شجرة الحسابات الأساسية للقيد المزدوج
+    await tx
+      .insert(accounts)
+      .values([
+        { code: "1010", name: "خزينة الكاش الرئيسية", accountType: "asset", isActive: true },
+        { code: "1020", name: "الحساب البنكي / التحويلات", accountType: "asset", isActive: true },
+        { code: "1100", name: "ذمم العملاء (المدينون)", accountType: "asset", isActive: true },
+        { code: "1200", name: "المخزون السلعي", accountType: "asset", isActive: true },
+        { code: "4010", name: "إيرادات المبيعات", accountType: "revenue", isActive: true },
+        { code: "5010", name: "تكلفة البضاعة المباعة", accountType: "expense", isActive: true },
+      ])
+      .onConflictDoNothing({ target: accounts.code });
+
+    console.log("✅ تم تجهيز شجرة الحسابات الأساسية للقيد المزدوج.");
   });
 
   console.log("🎉 اكتملت عملية الزراعة (Seed) بنجاح!");

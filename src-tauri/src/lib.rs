@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod validations;
+pub mod financial_validator;
 
 use commands::ai_engine::{run_ai_engine_async, AiEngineRunResult, RunAiEngineRequest};
 use commands::backup_and_ai::{
@@ -9,6 +10,13 @@ use commands::backup_and_ai::{
 };
 use commands::daily_closing::{calculate_daily_closing_db, DailyClosingSummary};
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
+use commands::sales_and_receipts::{
+    create_customer_receipt_db, create_sales_invoice_db, get_customer_statement_db,
+    get_customers_with_debts_db, get_pos_bootstrap_data_db, open_daily_shift_db,
+    CreateCustomerReceiptRequest, CreateCustomerReceiptResult, CreateSalesInvoiceRequest,
+    CreateSalesInvoiceResult, CustomerDebtDto, CustomerStatementEntryDto, OpenShiftDto,
+    PosBootstrapData,
+};
 
 // ==========================================
 // أوامر Tauri الرسمية (تُفعّل مع feature = "desktop")
@@ -66,6 +74,45 @@ pub async fn run_local_ai_engine(task: Option<String>) -> Result<AiEngineResult,
     invoke_python_ai_engine(task).await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_sales_invoice(
+    request: CreateSalesInvoiceRequest,
+) -> Result<CreateSalesInvoiceResult, String> {
+    create_sales_invoice_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_customer_receipt(
+    request: CreateCustomerReceiptRequest,
+) -> Result<CreateCustomerReceiptResult, String> {
+    create_customer_receipt_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_customers_with_debts(only_debtors: bool) -> Result<Vec<CustomerDebtDto>, String> {
+    get_customers_with_debts_db(only_debtors).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_customer_statement(
+    customer_id: i32,
+) -> Result<Vec<CustomerStatementEntryDto>, String> {
+    get_customer_statement_db(customer_id).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn open_daily_shift(
+    opening_cash_balance: String,
+    opened_by_user_id: Option<i32>,
+) -> Result<OpenShiftDto, String> {
+    open_daily_shift_db(opening_cash_balance, opened_by_user_id).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_pos_bootstrap_data() -> Result<PosBootstrapData, String> {
+    get_pos_bootstrap_data_db().await
+}
+
 #[cfg(feature = "desktop")]
 pub fn run() {
     tauri::Builder::default()
@@ -77,6 +124,12 @@ pub fn run() {
             restore_database_backup,
             run_ai_engine,
             run_local_ai_engine,
+            create_sales_invoice,
+            create_customer_receipt,
+            get_customers_with_debts,
+            get_customer_statement,
+            open_daily_shift,
+            get_pos_bootstrap_data,
         ])
         .run(tauri::generate_context!())
         .expect("خطأ أثناء تشغيل تطبيق Tars POS عبر Tauri");
@@ -176,20 +229,22 @@ mod tests {
             1,
             dec!(1000.00), // رصيد افتتاحي في الدرج
             dec!(4500.00), // مبيعات كاش
+            dec!(500.00),  // سندات قبض كاش
             dec!(300.00),  // مصروفات كاش
-            dec!(2800.00), // تحويلات بنكية (لا تدخل الدرج!)
+            dec!(2800.00), // تحويلات بنكية مبيعات (لا تدخل الدرج!)
+            dec!(200.00),  // سندات قبض تحويل بنكي (لا تدخل الدرج!)
             dec!(1200.00), // مدفوعات بطاقة (لا تدخل الدرج!)
-            Some(dec!(5180.00)), // جرد فعلي للكاش (عجز -20)
+            Some(dec!(5680.00)), // جرد فعلي للكاش (عجز -20)
             "closed",
         );
 
-        // المتوقع في الدرج = 1000 + 4500 - 300 = 5200.00
-        assert_eq!(summary.expected_cash_in_drawer, "5200.00");
+        // المتوقع في الدرج = 1000 + 4500 + 500 - 300 = 5700.00
+        assert_eq!(summary.expected_cash_in_drawer, "5700.00");
         assert_eq!(summary.cash_difference.as_deref(), Some("-20.00"));
-        assert_eq!(summary.bank_transfer_total, "2800.00");
+        assert_eq!(summary.bank_transfer_total, "3000.00");
         assert_eq!(summary.card_payments_total, "1200.00");
-        assert_eq!(summary.total_non_cash, "4000.00");
-        // إجمالي مبيعات اليوم بكل القنوات = 4500 كاش + 4000 غير نقدي = 8500.00
+        assert_eq!(summary.total_non_cash, "4200.00");
+        // إجمالي مبيعات اليوم بكل القنوات = 4500 كاش + 2800 تحويل + 1200 بطاقة = 8500.00
         assert_eq!(summary.total_revenue_all_channels, "8500.00");
     }
 
@@ -208,5 +263,62 @@ mod tests {
 
         let valid = resolve_ai_script_path(None);
         assert!(valid.is_ok(), "Expected main.py to exist: {:?}", valid);
+    }
+
+    #[test]
+    fn test_financial_validator_credit_limit_and_double_entry() {
+        use super::financial_validator::{
+            build_receipt_journal_lines, build_sales_journal_lines, parse_positive_decimal,
+            validate_credit_limit, validate_double_entry, JournalLineSpec, LiquidityChannel,
+        };
+
+        // 1. منع القيم السالبة أو الصفرية
+        assert!(parse_positive_decimal("0", "amount").is_err());
+        assert!(parse_positive_decimal("-50.00", "amount").is_err());
+        assert_eq!(parse_positive_decimal("125.50", "amount").unwrap(), dec!(125.50));
+
+        // 2. فحص حد الائتمان
+        assert!(validate_credit_limit(dec!(3000), dec!(1500), dec!(5000)).is_ok());
+        assert!(validate_credit_limit(dec!(4000), dec!(1500), dec!(5000)).is_err());
+
+        // 3. توازن القيد المزدوج للدفع المختلط (كاش + تحويل + آجل)
+        let lines = build_sales_journal_lines(
+            "INV-TEST-1",
+            dec!(400.00), // كاش
+            dec!(350.00), // تحويل
+            dec!(250.00), // آجل
+            dec!(1000.00), // إجمالي الإيراد
+            dec!(650.00),  // التكلفة
+        );
+        let (debit, credit) = validate_double_entry(&lines).unwrap();
+        assert_eq!(debit, dec!(1650.00));
+        assert_eq!(credit, dec!(1650.00));
+
+        // 4. توازن القيد المزدوج لسند القبض
+        let rec_lines = build_receipt_journal_lines(
+            LiquidityChannel::BankTransfer,
+            dec!(500.00),
+            "REC-TEST-1",
+        );
+        let (rd, rc) = validate_double_entry(&rec_lines).unwrap();
+        assert_eq!(rd, dec!(500.00));
+        assert_eq!(rc, dec!(500.00));
+
+        // 5. رفض أي قيد غير متوازن (Debit != Credit)
+        let unbalanced = vec![
+            JournalLineSpec {
+                account_code: "1010".to_string(),
+                debit: dec!(100.00),
+                credit: dec!(0),
+                description: None,
+            },
+            JournalLineSpec {
+                account_code: "4010".to_string(),
+                debit: dec!(0),
+                credit: dec!(90.00),
+                description: None,
+            },
+        ];
+        assert!(validate_double_entry(&unbalanced).is_err());
     }
 }

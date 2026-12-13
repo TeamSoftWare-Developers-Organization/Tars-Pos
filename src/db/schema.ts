@@ -78,6 +78,14 @@ export const voucherPurposeEnum = pgEnum("voucher_purpose", [
   "other",           // أخرى
 ]);
 
+export const accountTypeEnum = pgEnum("account_type", [
+  "asset",     // أصول
+  "liability", // التزامات / خصوم
+  "equity",    // حقوق ملكية
+  "revenue",   // إيرادات
+  "expense",   // مصروفات / تكاليف
+]);
+
 // ==========================================
 // 2. الإعدادات والمستخدمون
 // ==========================================
@@ -141,6 +149,8 @@ export const dailyClosings = pgTable("daily_closings", {
   cashDifference: numeric("cash_difference", { precision: 14, scale: 2 }).default("0.00"),
   totalBankTransfers: numeric("total_bank_transfers", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalCardPayments: numeric("total_card_payments", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalCashReceipts: numeric("total_cash_receipts", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalBankReceipts: numeric("total_bank_receipts", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalSales: numeric("total_sales", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalExpenses: numeric("total_expenses", { precision: 14, scale: 2 }).default("0.00").notNull(),
   notes: text("notes"),
@@ -345,6 +355,90 @@ export const purchaseInvoiceItems = pgTable("purchase_invoice_items", {
   lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
 });
 
+// ==========================================
+// 6.1 سندات قبض العملاء والقيود المحاسبية المزدوجة
+// ==========================================
+
+export const customerReceipts = pgTable(
+  "customer_receipts",
+  {
+    id: serial("id").primaryKey(),
+    receiptNumber: varchar("receipt_number", { length: 50 }).notNull().unique(),
+    customerId: integer("customer_id")
+      .references(() => customers.id, { onDelete: "restrict" })
+      .notNull(),
+    paymentMethodId: integer("payment_method_id")
+      .references(() => paymentMethods.id, { onDelete: "restrict" })
+      .notNull(),
+    treasuryAccountId: integer("treasury_account_id")
+      .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+      .notNull(),
+    dailyClosingId: integer("daily_closing_id")
+      .references(() => dailyClosings.id, { onDelete: "restrict" })
+      .notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    notes: text("notes"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_customer_receipts_customer").on(table.customerId, table.createdAt),
+    index("idx_customer_receipts_shift").on(table.dailyClosingId),
+  ]
+);
+
+export const accounts = pgTable("accounts", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 30 }).notNull().unique(),
+  name: varchar("name", { length: 120 }).notNull(),
+  accountType: accountTypeEnum("account_type").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: serial("id").primaryKey(),
+    entryNumber: varchar("entry_number", { length: 50 }).notNull().unique(),
+    entryDate: timestamp("entry_date", { withTimezone: true }).defaultNow().notNull(),
+    referenceType: varchar("reference_type", { length: 50 }).notNull(), // sales_invoice, customer_receipt, receipt_voucher, payment_voucher, daily_closing
+    referenceId: integer("reference_id"),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id),
+    description: text("description").notNull(),
+    totalDebit: numeric("total_debit", { precision: 14, scale: 2 }).notNull(),
+    totalCredit: numeric("total_credit", { precision: 14, scale: 2 }).notNull(),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_journal_entries_ref").on(table.referenceType, table.referenceId),
+    index("idx_journal_entries_date").on(table.entryDate),
+    index("idx_journal_entries_created_at").on(table.createdAt),
+  ]
+);
+
+export const journalLines = pgTable(
+  "journal_lines",
+  {
+    id: serial("id").primaryKey(),
+    journalEntryId: integer("journal_entry_id")
+      .references(() => journalEntries.id, { onDelete: "cascade" })
+      .notNull(),
+    accountId: integer("account_id")
+      .references(() => accounts.id, { onDelete: "restrict" })
+      .notNull(),
+    debit: numeric("debit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    credit: numeric("credit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    description: text("description"),
+  },
+  (table) => [
+    index("idx_journal_lines_entry").on(table.journalEntryId),
+    index("idx_journal_lines_account").on(table.accountId),
+  ]
+);
+
 export const treasuryTransactions = pgTable(
   "treasury_transactions",
   {
@@ -448,24 +542,6 @@ export const paymentVouchers = pgTable(
   (table) => [
     index("idx_payment_vouchers_supplier").on(table.supplierId),
     index("idx_payment_vouchers_created_at").on(table.createdAt),
-  ]
-);
-
-export const journalEntries = pgTable(
-  "journal_entries",
-  {
-    id: serial("id").primaryKey(),
-    entryNumber: varchar("entry_number", { length: 50 }).notNull().unique(),
-    referenceType: varchar("reference_type", { length: 50 }).notNull(), // sales_invoice, purchase_invoice, receipt_voucher, payment_voucher, treasury_transfer
-    referenceId: integer("reference_id"),
-    description: text("description").notNull(),
-    totalDebit: numeric("total_debit", { precision: 14, scale: 2 }).notNull(),
-    totalCredit: numeric("total_credit", { precision: 14, scale: 2 }).notNull(),
-    createdByUserId: integer("created_by_user_id").references(() => users.id),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-  },
-  (table) => [
-    index("idx_journal_entries_ref").on(table.referenceType, table.referenceId),
   ]
 );
 
@@ -666,13 +742,48 @@ export const paymentVouchersRelations = relations(paymentVouchers, ({ one }) => 
   }),
 }));
 
+export const customerReceiptsRelations = relations(customerReceipts, ({ one }) => ({
+  customer: one(customers, {
+    fields: [customerReceipts.customerId],
+    references: [customers.id],
+  }),
+  paymentMethod: one(paymentMethods, {
+    fields: [customerReceipts.paymentMethodId],
+    references: [paymentMethods.id],
+  }),
+  treasuryAccount: one(treasuryAccounts, {
+    fields: [customerReceipts.treasuryAccountId],
+    references: [treasuryAccounts.id],
+  }),
+  dailyClosing: one(dailyClosings, {
+    fields: [customerReceipts.dailyClosingId],
+    references: [dailyClosings.id],
+  }),
+}));
+
+export const accountsRelations = relations(accounts, ({ many }) => ({
+  journalLines: many(journalLines),
+}));
+
 export const journalEntriesRelations = relations(journalEntries, ({ many }) => ({
   lines: many(journalEntryLines),
+  journalLines: many(journalLines),
 }));
 
 export const journalEntryLinesRelations = relations(journalEntryLines, ({ one }) => ({
   journalEntry: one(journalEntries, {
     fields: [journalEntryLines.journalEntryId],
     references: [journalEntries.id],
+  }),
+}));
+
+export const journalLinesRelations = relations(journalLines, ({ one }) => ({
+  entry: one(journalEntries, {
+    fields: [journalLines.journalEntryId],
+    references: [journalEntries.id],
+  }),
+  account: one(accounts, {
+    fields: [journalLines.accountId],
+    references: [accounts.id],
   }),
 }));
