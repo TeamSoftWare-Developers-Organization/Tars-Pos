@@ -80,3 +80,18 @@ export interface AiEngineResult {
   summary: string;
   recommendations: Record<string, unknown>[];
 }
+
+export interface RunAiEngineRequest {
+  task?: "full_analysis" | "reorder_forecast" | "margin_audit" | "anomaly_detection";
+  pythonBin?: string;
+  scriptPath?: string;
+  timeoutSeconds?: number;
+}
+
+export interface AiEngineRunResult extends AiEngineResult {
+  exitCode: number | null;
+  durationMs: number;
+  pythonBinUsed: string;
+  scriptPathUsed: string;
+  stderr: string;
+}

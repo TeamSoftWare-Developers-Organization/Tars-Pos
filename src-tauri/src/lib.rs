@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 
+use commands::ai_engine::{run_ai_engine_async, AiEngineRunResult, RunAiEngineRequest};
 use commands::backup_and_ai::{
     invoke_python_ai_engine, restore_database_backup_file, run_database_backup, AiEngineResult,
     BackupResult,
@@ -53,6 +54,13 @@ pub async fn restore_database_backup(file_path: String) -> Result<String, String
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn run_ai_engine(
+    request: Option<RunAiEngineRequest>,
+) -> Result<AiEngineRunResult, String> {
+    run_ai_engine_async(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn run_local_ai_engine(task: Option<String>) -> Result<AiEngineResult, String> {
     invoke_python_ai_engine(task).await
 }
@@ -66,6 +74,7 @@ pub fn run() {
             close_daily_shift,
             create_database_backup,
             restore_database_backup,
+            run_ai_engine,
             run_local_ai_engine,
         ])
         .run(tauri::generate_context!())
@@ -181,5 +190,22 @@ mod tests {
         assert_eq!(summary.total_non_cash, "4000.00");
         // إجمالي مبيعات اليوم بكل القنوات = 4500 كاش + 4000 غير نقدي = 8500.00
         assert_eq!(summary.total_revenue_all_channels, "8500.00");
+    }
+
+    #[test]
+    fn test_ai_engine_resolves_python_and_validates_script_path() {
+        use super::commands::ai_engine::{resolve_ai_script_path, resolve_python_bin};
+
+        assert_eq!(
+            resolve_python_bin(Some("./ai-engine/.venv/bin/python")),
+            "./ai-engine/.venv/bin/python"
+        );
+        assert_eq!(resolve_python_bin(None), "python3");
+
+        let missing = resolve_ai_script_path(Some("./ai-engine/non_existent_script.py"));
+        assert!(missing.is_err());
+
+        let valid = resolve_ai_script_path(None);
+        assert!(valid.is_ok(), "Expected main.py to exist: {:?}", valid);
     }
 }
