@@ -5,6 +5,9 @@ src-tauri/target/
 src-tauri/gen/
 __pycache__/
 *.py[cod]
+.venv/
+ai-engine/.venv/
+.pytest_cache/
 .env
 .env.local
 backups/
