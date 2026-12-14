@@ -171,6 +171,30 @@ export interface PosBootstrapData {
   defaultWarehouseId: number;
 }
 
+export interface DailyClosingVariancesRequest {
+  openingCash: string;
+  cashIn: string;
+  cashOut: string;
+  actualCash: string;
+  expectedTransfer: string;
+  actualTransfer: string;
+  expectedCredit: string;
+  actualCredit: string;
+}
+
+export interface DailyClosingVariances {
+  expectedCash: string;
+  actualCash: string;
+  cashVariance: string;
+  expectedTransfer: string;
+  actualTransfer: string;
+  transferVariance: string;
+  expectedCredit: string;
+  actualCredit: string;
+  creditVariance: string;
+  hasAnyVariance: boolean;
+}
+
 export interface BackupResult {
   success: boolean;
   filePath: string;

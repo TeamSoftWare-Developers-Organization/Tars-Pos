@@ -22,6 +22,13 @@
       "when": 1797188909763,
       "tag": "0002_blue_young_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797271159751,
+      "tag": "0003_workable_scarecrow",
+      "breakpoints": true
     }
   ]
 }

@@ -140,13 +140,24 @@ export const paymentMethods = pgTable("payment_methods", {
 
 export const dailyClosings = pgTable("daily_closings", {
   id: serial("id").primaryKey(),
+  closingDate: timestamp("closing_date").defaultNow().notNull(),
   openedByUserId: integer("opened_by_user_id").references(() => users.id),
   closedByUserId: integer("closed_by_user_id").references(() => users.id),
-  status: shiftStatusEnum("status").default("open").notNull(),
+  status: shiftStatusEnum("status").default("closed").notNull(),
+  // 1. الكاش
   openingCashBalance: numeric("opening_cash_balance", { precision: 14, scale: 2 }).default("0.00").notNull(),
   expectedCashTotal: numeric("expected_cash_total", { precision: 14, scale: 2 }).default("0.00").notNull(),
   actualCashCounted: numeric("actual_cash_counted", { precision: 14, scale: 2 }),
-  cashDifference: numeric("cash_difference", { precision: 14, scale: 2 }).default("0.00"),
+  cashDifference: numeric("cash_difference", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  // 2. التحويل والبطاقات
+  expectedTransfer: numeric("expected_transfer", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  actualTransfer: numeric("actual_transfer", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  transferVariance: numeric("transfer_variance", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  // 3. الآجل / الديون
+  expectedCredit: numeric("expected_credit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  actualCredit: numeric("actual_credit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  creditVariance: numeric("credit_variance", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  // ملخصات إضافية
   totalBankTransfers: numeric("total_bank_transfers", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalCardPayments: numeric("total_card_payments", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalCashReceipts: numeric("total_cash_receipts", { precision: 14, scale: 2 }).default("0.00").notNull(),

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Moon, Receipt, ShoppingBag, Sun } from "lucide-react";
+import { Calculator, Moon, Receipt, ShoppingBag, Sun } from "lucide-react";
 import type { PosBootstrapData } from "./tauri-types";
 import { getPosBootstrapData } from "./services/tauriApi";
 import { PosScreen } from "./components/PosScreen";
 import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
+import { DailyClosingPage } from "./pages/DailyClosingPage";
 
-type ActiveTab = "pos" | "debts";
+type ActiveTab = "pos" | "debts" | "closing";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("pos");
@@ -89,6 +90,18 @@ export function App() {
               <Receipt className="h-4 w-4" />
               <span>الديون وسندات القبض</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("closing")}
+              className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition ${
+                activeTab === "closing"
+                  ? "bg-amber-600 text-white shadow"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              <Calculator className="h-4 w-4" />
+              <span>إغلاق اليومية</span>
+            </button>
 
             <button
               type="button"
@@ -126,12 +139,14 @@ export function App() {
             defaultWarehouseId={data.defaultWarehouseId}
             onRefreshData={loadData}
           />
-        ) : (
+        ) : activeTab === "debts" ? (
           <CustomerDebtsScreen
             openShift={data.openShift}
             customers={data.customers}
             onRefreshData={loadData}
           />
+        ) : (
+          <DailyClosingPage onClosingCompleted={loadData} />
         )}
       </main>
     </div>

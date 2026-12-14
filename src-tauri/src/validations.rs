@@ -364,6 +364,110 @@ pub fn compute_closing_math(
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyClosingVariancesRequest {
+    pub opening_cash: String,
+    pub cash_in: String,
+    pub cash_out: String,
+    pub actual_cash: String,
+    pub expected_transfer: String,
+    pub actual_transfer: String,
+    pub expected_credit: String,
+    pub actual_credit: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyClosingVariances {
+    // 1. الكاش
+    pub expected_cash: Decimal,
+    pub actual_cash: Decimal,
+    pub cash_variance: Decimal,
+
+    // 2. التحويل
+    pub expected_transfer: Decimal,
+    pub actual_transfer: Decimal,
+    pub transfer_variance: Decimal,
+
+    // 3. الآجل
+    pub expected_credit: Decimal,
+    pub actual_credit: Decimal,
+    pub credit_variance: Decimal,
+
+    /// true إذا كان أي فرق من الفروقات الثلاثة لا يساوي 0.00
+    pub has_any_variance: bool,
+}
+
+/// حساب فروقات إغلاق اليومية الثلاثة (الكاش، التحويل، الآجل) بدقة Decimal بدون نظام ورديات
+pub fn calculate_daily_closing_variances_core(
+    opening_cash: Decimal,
+    cash_in: Decimal,
+    cash_out: Decimal,
+    actual_cash: Decimal,
+    expected_transfer: Decimal,
+    actual_transfer: Decimal,
+    expected_credit: Decimal,
+    actual_credit: Decimal,
+) -> DailyClosingVariances {
+    let expected_cash = round_money(opening_cash + cash_in - cash_out);
+    let actual_cash_r = round_money(actual_cash);
+    let cash_variance = round_money(actual_cash_r - expected_cash);
+
+    let expected_transfer_r = round_money(expected_transfer);
+    let actual_transfer_r = round_money(actual_transfer);
+    let transfer_variance = round_money(actual_transfer_r - expected_transfer_r);
+
+    let expected_credit_r = round_money(expected_credit);
+    let actual_credit_r = round_money(actual_credit);
+    let credit_variance = round_money(actual_credit_r - expected_credit_r);
+
+    let has_any_variance =
+        cash_variance != dec!(0) || transfer_variance != dec!(0) || credit_variance != dec!(0);
+
+    DailyClosingVariances {
+        expected_cash,
+        actual_cash: actual_cash_r,
+        cash_variance,
+        expected_transfer: expected_transfer_r,
+        actual_transfer: actual_transfer_r,
+        transfer_variance,
+        expected_credit: expected_credit_r,
+        actual_credit: actual_credit_r,
+        credit_variance,
+        has_any_variance,
+    }
+}
+
+pub fn calculate_daily_closing_variances_from_request(
+    req: &DailyClosingVariancesRequest,
+) -> Result<DailyClosingVariances, String> {
+    let mut errors = Vec::new();
+    let opening_cash = parse_dec(&req.opening_cash, "openingCash", &mut errors);
+    let cash_in = parse_dec(&req.cash_in, "cashIn", &mut errors);
+    let cash_out = parse_dec(&req.cash_out, "cashOut", &mut errors);
+    let actual_cash = parse_dec(&req.actual_cash, "actualCash", &mut errors);
+    let expected_transfer = parse_dec(&req.expected_transfer, "expectedTransfer", &mut errors);
+    let actual_transfer = parse_dec(&req.actual_transfer, "actualTransfer", &mut errors);
+    let expected_credit = parse_dec(&req.expected_credit, "expectedCredit", &mut errors);
+    let actual_credit = parse_dec(&req.actual_credit, "actualCredit", &mut errors);
+
+    if !errors.is_empty() {
+        return Err(errors.join(" | "));
+    }
+
+    Ok(calculate_daily_closing_variances_core(
+        opening_cash,
+        cash_in,
+        cash_out,
+        actual_cash,
+        expected_transfer,
+        actual_transfer,
+        expected_credit,
+        actual_credit,
+    ))
+}
+
 // ==========================================
 // 3. اختبارات الوحدة الشاملة باستخدام rust_decimal
 // ==========================================
@@ -669,5 +773,41 @@ mod tests {
             "closed",
         );
         assert_eq!(surplus.cash_difference.as_deref(), Some("10.25"));
+    }
+
+    #[test]
+    fn test_daily_closing_three_variances_cash_transfer_credit() {
+        // 1. حالة مطابقة تامة في القنوات الثلاث
+        let exact = calculate_daily_closing_variances_core(
+            dec!(1000.00), // opening_cash
+            dec!(4000.00), // cash_in
+            dec!(500.00),  // cash_out -> expected_cash = 4500.00
+            dec!(4500.00), // actual_cash
+            dec!(2200.00), // expected_transfer
+            dec!(2200.00), // actual_transfer
+            dec!(850.50),  // expected_credit
+            dec!(850.50),  // actual_credit
+        );
+        assert_eq!(exact.expected_cash, dec!(4500.00));
+        assert_eq!(exact.cash_variance, dec!(0.00));
+        assert_eq!(exact.transfer_variance, dec!(0.00));
+        assert_eq!(exact.credit_variance, dec!(0.00));
+        assert!(!exact.has_any_variance);
+
+        // 2. حالة وجود فروقات منفصلة في الكاش (-50) والتحويل (+20.50) والآجل (-10.25)
+        let diff = calculate_daily_closing_variances_core(
+            dec!(1000.00),
+            dec!(4000.00),
+            dec!(500.00),
+            dec!(4450.00), // عجز كاش -50.00
+            dec!(2200.00),
+            dec!(2220.50), // زيادة تحويل +20.50
+            dec!(850.50),
+            dec!(840.25),  // فرق آجل -10.25
+        );
+        assert_eq!(diff.cash_variance, dec!(-50.00));
+        assert_eq!(diff.transfer_variance, dec!(20.50));
+        assert_eq!(diff.credit_variance, dec!(-10.25));
+        assert!(diff.has_any_variance);
     }
 }

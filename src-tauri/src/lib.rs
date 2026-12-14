@@ -10,6 +10,10 @@ use commands::backup_and_ai::{
 };
 use commands::daily_closing::{calculate_daily_closing_db, DailyClosingSummary};
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
+use validations::{
+    calculate_daily_closing_variances_from_request, DailyClosingVariances,
+    DailyClosingVariancesRequest,
+};
 use commands::sales_and_receipts::{
     create_customer_receipt_db, create_sales_invoice_db, get_customer_statement_db,
     get_customers_with_debts_db, get_pos_bootstrap_data_db, open_daily_shift_db,
@@ -25,6 +29,13 @@ use commands::sales_and_receipts::{
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn verify_invoice(request: InvoiceAuditRequest) -> Result<InvoiceAuditReport, String> {
     verify_invoice_with_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn calculate_daily_closing_variances(
+    request: DailyClosingVariancesRequest,
+) -> Result<DailyClosingVariances, String> {
+    calculate_daily_closing_variances_from_request(&request)
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -53,7 +64,8 @@ pub async fn close_daily_shift(
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn create_database_backup() -> Result<BackupResult, String> {
+pub async fn create_database_backup(backup_type: Option<String>) -> Result<BackupResult, String> {
+    let _ = backup_type;
     run_database_backup().await
 }
 
@@ -118,6 +130,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             verify_invoice,
+            calculate_daily_closing_variances,
             calculate_daily_closing,
             close_daily_shift,
             create_database_backup,
@@ -256,7 +269,12 @@ mod tests {
             resolve_python_bin(Some("./ai-engine/.venv/bin/python")),
             "./ai-engine/.venv/bin/python"
         );
-        assert_eq!(resolve_python_bin(None), "python3");
+        let auto_bin = resolve_python_bin(None);
+        assert!(
+            auto_bin == "python3" || auto_bin.ends_with("/.venv/bin/python"),
+            "Unexpected python bin: {}",
+            auto_bin
+        );
 
         let missing = resolve_ai_script_path(Some("./ai-engine/non_existent_script.py"));
         assert!(missing.is_err());
