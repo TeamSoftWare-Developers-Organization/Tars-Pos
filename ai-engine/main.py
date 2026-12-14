@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Tars POS (تَرس POS) — محرك الذكاء الاصطناعي والتحليلات التنبؤية المحلي
-يُستدعى مباشرة من نواة Rust عبر الأمر run_local_ai_engine
-المهام المدعومة:
-  - full_analysis      : تحليل شامل للمخزون وهوامش الربح (30%) والمديونيات
-  - reorder_forecast   : توقعات إعادة طلب قطع الغيار والزيوت منخفضة المخزون
-  - margin_audit       : رصد الأصناف ذات هامش الربح الأقل من target_profit_margin_percent
-  - anomaly_detection  : رصد فروقات إغلاق اليومية وتجاوز سقف المبيعات الآجلة (30%)
+Tars POS (تَرس POS) — محرك الذكاء الاصطناعي والتحليلات التنبؤية المحلي (بدون API خارجي)
+يُستدعى مباشرة من نواة Rust عبر الأمر run_ai_engine
+المزايا:
+  - قراءة بيانات المبيعات والمخزون والإعدادات من PostgreSQL (tars_pos_db)
+  - تطبيق منطق نسبة 30% (هامش الربح المستهدف، سقف المبيعات الآجلة، وتوقعات إعادة الطلب)
+  - حذف التوصيات غير المحلولة (is_resolved = false) القديمة لنفس النوع/الصنف لمنع التكرار
+  - حفظ التوصيات المحدّثة في جدول ai_insights_predictions
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def load_dotenv_file(dotenv_path: Path) -> None:
 
 
 def run_psql_json_query(database_url: str, sql: str) -> list[dict[str, Any]]:
-    """تنفيذ استعلام SQL وإرجاع النتائج كقائمة JSON باستخدام عميل psql المحلي بدون الاعتماد على حزم خارجية."""
+    """تنفيذ استعلام SQL وإرجاع النتائج كقائمة JSON باستخدام عميل psql المحلي."""
     wrapped_sql = f"SELECT COALESCE(json_agg(t), '[]'::json) FROM ({sql}) t;"
     cmd = ["psql", database_url, "-X", "-q", "-t", "-A", "-c", wrapped_sql]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -44,27 +44,49 @@ def run_psql_json_query(database_url: str, sql: str) -> list[dict[str, Any]]:
     return json.loads(out) if out else []
 
 
-def save_insight_via_psql(
+def upsert_prediction_via_psql(
     database_url: str,
     insight_type: str,
     title: str,
     payload: dict[str, Any],
     product_id: int | None = None,
+    confidence_score: float = 90.0,
 ) -> None:
+    """
+    حذف التوصية غير المحلولة (is_resolved = false) القديمة لنفس النوع/الصنف
+    ثم إدراج التوصية المحدّثة في ai_insights_predictions لمنع التكرار.
+    """
     payload_json = json.dumps(payload, ensure_ascii=False).replace("'", "''")
     title_safe = title.replace("'", "''")
     type_safe = insight_type.replace("'", "''")
-    prod_val = str(int(product_id)) if product_id is not None else "NULL"
+
+    if product_id is not None:
+        prod_int = int(product_id)
+        delete_where = (
+            f"insight_type = '{type_safe}' AND product_id = {prod_int} AND is_resolved = false"
+        )
+        prod_val = str(prod_int)
+    else:
+        delete_where = (
+            f"insight_type = '{type_safe}' AND product_id IS NULL AND is_resolved = false"
+        )
+        prod_val = "NULL"
+
     sql = (
+        "BEGIN; "
+        f"DELETE FROM ai_insights_predictions WHERE {delete_where}; "
         "INSERT INTO ai_insights_predictions (insight_type, product_id, title, payload, confidence_score) "
-        f"VALUES ('{type_safe}', {prod_val}, '{title_safe}', '{payload_json}'::jsonb, 90.00);"
+        f"VALUES ('{type_safe}', {prod_val}, '{title_safe}', '{payload_json}'::jsonb, {confidence_score:.2f}); "
+        "COMMIT;"
     )
-    subprocess.run(
-        ["psql", database_url, "-X", "-q", "-c", sql],
+    proc = subprocess.run(
+        ["psql", database_url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
         capture_output=True,
         text=True,
         check=False,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "فشل حفظ التوصية في ai_insights_predictions")
 
 
 def analyze_database(database_url: str, task: str) -> dict[str, Any]:
@@ -89,7 +111,7 @@ def analyze_database(database_url: str, task: str) -> dict[str, Any]:
                    COALESCE(SUM(ws.quantity), 0)::float8 AS current_qty
             FROM products p
             LEFT JOIN warehouse_stock ws ON ws.product_id = p.id
-            WHERE p.is_active = true
+            WHERE p.is_active = true AND p.product_type != 'service'
             GROUP BY p.id
             HAVING COALESCE(SUM(ws.quantity), 0) <= p.min_stock_alert
             ORDER BY COALESCE(SUM(ws.quantity), 0) ASC
@@ -113,12 +135,13 @@ def analyze_database(database_url: str, task: str) -> dict[str, Any]:
                 ),
             }
             recommendations.append(rec)
-            save_insight_via_psql(
+            upsert_prediction_via_psql(
                 database_url,
                 "reorder_forecast",
                 f"تنبيه إعادة طلب: {item['name']}",
                 rec,
                 product_id=item["id"],
+                confidence_score=92.0 if item["current_qty"] <= 0 else 86.0,
             )
 
     # 2. تدقيق هامش الربح مقارنة بنسبة 30% (Margin Audit)
@@ -153,6 +176,14 @@ def analyze_database(database_url: str, task: str) -> dict[str, Any]:
                 ),
             }
             recommendations.append(rec)
+            upsert_prediction_via_psql(
+                database_url,
+                "margin_alert",
+                f"تنبيه هامش ربح ({item['margin_pct']}%): {item['name']}",
+                rec,
+                product_id=item["id"],
+                confidence_score=95.0,
+            )
 
     # 3. رصد الشذوذ في إغلاق اليومية أو ارتفاع نسبة المبيعات الآجلة عن 30%
     if task in ("full_analysis", "anomaly_detection"):
@@ -166,15 +197,26 @@ def analyze_database(database_url: str, task: str) -> dict[str, Any]:
             LIMIT 10
             """,
         )
-        for row in closing_anomalies:
-            recommendations.append(
-                {
-                    "type": "anomaly_detection",
-                    "severity": "high",
-                    "dailyClosingId": row["id"],
-                    "cashDifference": row["diff"],
-                    "message": f"تم رصد فرق نقدي في درج الكاش بقيمة ({row['diff']}) في إغلاق الوردية رقم #{row['id']}.",
-                }
+        if closing_anomalies:
+            latest = closing_anomalies[0]
+            rec = {
+                "type": "anomaly_detection",
+                "severity": "high",
+                "dailyClosingId": latest["id"],
+                "cashDifference": latest["diff"],
+                "totalFlaggedShifts": len(closing_anomalies),
+                "message": (
+                    f"تم رصد فرق نقدي في درج الكاش بقيمة ({latest['diff']}) في إغلاق الوردية رقم #{latest['id']}."
+                ),
+            }
+            recommendations.append(rec)
+            upsert_prediction_via_psql(
+                database_url,
+                "anomaly_detection",
+                f"فرق نقدي في إغلاق الوردية #{latest['id']}",
+                rec,
+                product_id=None,
+                confidence_score=98.0,
             )
 
         credit_stats = run_psql_json_query(
@@ -191,26 +233,34 @@ def analyze_database(database_url: str, task: str) -> dict[str, Any]:
             total_credit = credit_stats[0]["total_credit"]
             ratio = round((total_credit / total_sales) * 100.0, 2)
             if ratio > max_credit_ratio:
-                recommendations.append(
-                    {
-                        "type": "credit_ratio_alert",
-                        "severity": "high",
-                        "currentCreditRatioPercent": ratio,
-                        "maxAllowedRatioPercent": max_credit_ratio,
-                        "message": (
-                            f"إجمالي نسبة المبيعات الآجلة الحالية ({ratio}%) يتجاوز سقف الأمان "
-                            f"المحدد في النظام ({max_credit_ratio}%)."
-                        ),
-                    }
+                rec = {
+                    "type": "credit_ratio_alert",
+                    "severity": "high",
+                    "currentCreditRatioPercent": ratio,
+                    "maxAllowedRatioPercent": max_credit_ratio,
+                    "message": (
+                        f"إجمالي نسبة المبيعات الآجلة الحالية ({ratio}%) يتجاوز سقف الأمان "
+                        f"المحدد في النظام ({max_credit_ratio}%)."
+                    ),
+                }
+                recommendations.append(rec)
+                upsert_prediction_via_psql(
+                    database_url,
+                    "credit_ratio_alert",
+                    f"تنبيه تجاوز نسبة الآجل ({ratio}%)",
+                    rec,
+                    product_id=None,
+                    confidence_score=94.0,
                 )
 
+    generated = len(recommendations)
     return {
         "success": True,
         "task": task,
-        "insightsCount": len(recommendations),
+        "insightsCount": generated,
         "summary": (
-            f"اكتمل التحليل الذكي لمشروع Tars POS (المهمة: {task}) — "
-            f"تم استخراج {len(recommendations)} توصية/تنبيه استناداً لمعيار الربح والائتمان ({target_margin}%)."
+            f"TARS_AI_OK: generated={generated} | "
+            f"اكتمل التحليل الذكي لمشروع Tars POS (المهمة: {task}) استناداً لمعيار {target_margin}%."
         ),
         "recommendations": recommendations,
     }
@@ -234,7 +284,7 @@ def main() -> int:
             "success": True,
             "task": args.task,
             "insightsCount": 0,
-            "summary": "محرك الذكاء الاصطناعي المحلي جاهز (في انتظار ضبط DATABASE_URL في ملف .env).",
+            "summary": "TARS_AI_OK: generated=0 | محرك الذكاء الاصطناعي المحلي جاهز (في انتظار ضبط DATABASE_URL).",
             "recommendations": [],
         }
         print(json.dumps(result, ensure_ascii=False))
@@ -253,7 +303,7 @@ def main() -> int:
             "recommendations": [],
         }
         print(json.dumps(fallback, ensure_ascii=False))
-        return 0
+        return 1
 
 
 if __name__ == "__main__":

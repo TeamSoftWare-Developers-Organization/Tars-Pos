@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod db;
+pub mod validations;
 
 use commands::ai_engine::{run_ai_engine_async, AiEngineRunResult, RunAiEngineRequest};
 use commands::backup_and_ai::{

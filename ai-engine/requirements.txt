@@ -1,0 +1,4 @@
+# حزم اختيارية في حال الرغبة باستخدام psycopg/SQLAlchemy داخل venv
+# ملاحظة: يعمل main.py حالياً مباشرة عبر عميل psql الرسمي المثبت على Fedora بدون أي اعتماديات خارجية
+psycopg[binary]>=3.2.0
+python-dotenv>=1.0.1

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -91,33 +92,31 @@ pub fn resolve_ai_script_path(custom_path: Option<&str>) -> Result<PathBuf, Stri
     ))
 }
 
-/// تنفيذ العملية المتزامنة مع مراقبة المهلة الزمنية (Timeout) دون تعليق واجهة Tauri
-pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRunResult, String> {
-    let _ = dotenvy::dotenv();
-    let database_url = env::var("DATABASE_URL")
-        .map_err(|_| "متغير DATABASE_URL غير مضبوط في البيئة.".to_string())?;
+/// الدالة النواة المتزامنة لتشغيل سكربت Python مع مهلة زمنية (Timeout) وقراءة آمنة لـ stdout/stderr
+/// مفصولة عن سياق Tauri وسهلة الاختبار المباشر في اختبارات الوحدة.
+pub fn run_python_blocking(
+    python_bin: &str,
+    script_path: &Path,
+    task_name: &str,
+    database_url: &str,
+    timeout: Duration,
+) -> Result<AiEngineRunResult, String> {
+    if !script_path.exists() {
+        return Err(format!(
+            "ملف سكربت الذكاء الاصطناعي غير موجود في المسار: '{}'",
+            script_path.display()
+        ));
+    }
 
-    let python_bin = resolve_python_bin(req.python_bin.as_deref());
-    let script_path = resolve_ai_script_path(req.script_path.as_deref())?;
     let script_path_str = script_path.to_string_lossy().to_string();
-    let task_name = req
-        .task
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("full_analysis")
-        .to_string();
-
-    let timeout_secs = req.timeout_seconds.unwrap_or(45).clamp(5, 300);
-    let timeout = Duration::from_secs(timeout_secs);
     let started_at = Instant::now();
 
-    // تمرير DATABASE_URL عبر متغير البيئة env فقط (وليس في args) لحمايته من الظهور في قائمة عمليات النظام
-    let mut child = Command::new(&python_bin)
-        .arg(&script_path)
+    // تمرير DATABASE_URL عبر متغير البيئة env فقط (وليس في args) لحمايته من الظهور في قائمة العمليات
+    let mut child = Command::new(python_bin)
+        .arg(script_path)
         .arg("--task")
-        .arg(&task_name)
-        .env("DATABASE_URL", &database_url)
+        .arg(task_name)
+        .env("DATABASE_URL", database_url)
         .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,7 +128,29 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
             )
         })?;
 
-    // مراقبة المهلة الزمنية (Polling بفاصل قصير 50ms داخل spawn_blocking)
+    // قراءة stdout و stderr في خيطين منفصلين لمنع امتلاء أنابيب النظام (Pipe Deadlock)
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| "تعذر فتح أنبوب stdout لعملية Python.".to_string())?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| "تعذر فتح أنبوب stderr لعملية Python.".to_string())?;
+
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout_pipe.read_to_string(&mut buf);
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stderr_pipe.read_to_string(&mut buf);
+        buf
+    });
+
+    // مراقبة المهلة الزمنية بفاصل فحص خفيف
+    let poll_interval = Duration::from_millis(20);
     let exit_status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -137,27 +158,34 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
                 if started_at.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
                     return Err(format!(
-                        "انتهت المهلة الزمنية لمحرك الذكاء الاصطناعي ({} ثانية) وتم إيقافه بأمان لمنع تعليق الواجهة.",
-                        timeout_secs
+                        "انتهت المهلة الزمنية لمحرك الذكاء الاصطناعي ({:?}) وتم إيقافه بأمان لمنع تعليق الواجهة.",
+                        timeout
                     ));
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(poll_interval);
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("خطأ أثناء مراقبة عملية Python: {}", e));
             }
         }
     };
 
     let duration_ms = started_at.elapsed().as_millis() as u64;
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("تعذر قراءة مخرجات محرك Python: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = stdout_handle
+        .join()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let stderr = stderr_handle
+        .join()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
 
     if !exit_status.success() {
         return Err(format!(
@@ -169,7 +197,7 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
 
     let parsed: PythonAiPayload = serde_json::from_str(&stdout).map_err(|e| {
         format!(
-            "تعذر قراءة مخرجات JSON من سكربت main.py: {} | stdout: {}",
+            "تعذر قراءة مخرجات JSON من سكربت Python: {} | stdout: {}",
             e, stdout
         )
     })?;
@@ -182,10 +210,36 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
         recommendations: parsed.recommendations,
         exit_code: exit_status.code(),
         duration_ms,
-        python_bin_used: python_bin,
+        python_bin_used: python_bin.to_string(),
         script_path_used: script_path_str,
         stderr,
     })
+}
+
+/// قراءة إعدادات البيئة وتمريرها إلى run_python_blocking
+pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRunResult, String> {
+    let _ = dotenvy::dotenv();
+    let database_url = env::var("DATABASE_URL")
+        .map_err(|_| "متغير DATABASE_URL غير مضبوط في البيئة.".to_string())?;
+
+    let python_bin = resolve_python_bin(req.python_bin.as_deref());
+    let script_path = resolve_ai_script_path(req.script_path.as_deref())?;
+    let task_name = req
+        .task
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("full_analysis")
+        .to_string();
+
+    let timeout_secs = req.timeout_seconds.unwrap_or(45).clamp(1, 300);
+    run_python_blocking(
+        &python_bin,
+        &script_path,
+        &task_name,
+        &database_url,
+        Duration::from_secs(timeout_secs),
+    )
 }
 
 /// دالة async غير حاجبة تستدعي execute_ai_script_blocking داخل tokio::task::spawn_blocking
@@ -202,4 +256,137 @@ pub async fn run_ai_engine_async(
     tokio::task::spawn_blocking(move || execute_ai_script_blocking(req))
         .await
         .map_err(|e| format!("خطأ في خيط تنفيذ محرك الذكاء الاصطناعي: {}", e))?
+}
+
+// ==========================================
+// اختبارات الوحدة المباشرة لدالة run_python_blocking على Fedora
+// ==========================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::Builder;
+
+    fn write_temp_python_script(code: &str) -> tempfile::NamedTempFile {
+        let mut tmp = Builder::new()
+            .prefix("tars_ai_test_")
+            .suffix(".py")
+            .tempfile()
+            .expect("تعذر إنشاء ملف سكربت مؤقت للاختبار");
+        tmp.write_all(code.as_bytes())
+            .expect("تعذر كتابة محتوى السكربت المؤقت");
+        tmp.flush().expect("تعذر تفريغ السكربت المؤقت للقرص");
+        tmp
+    }
+
+    #[test]
+    fn test_run_python_blocking_success() {
+        let script = write_temp_python_script(
+            r#"import json, os, sys
+# التأكد الأمني من أن DATABASE_URL وصَل عبر env ولم يُمرر في سطر الأوامر args
+assert "DATABASE_URL" in os.environ, "DATABASE_URL missing from env"
+assert all("postgresql://" not in arg for arg in sys.argv), "Credentials leaked in argv!"
+
+payload = {
+    "success": True,
+    "task": "margin_audit",
+    "insightsCount": 1,
+    "summary": "تم رصد صنف واحد أقل من هامش 30%",
+    "recommendations": [{"sku": "OIL-5W30", "targetMarginPercent": 30}]
+}
+print(json.dumps(payload, ensure_ascii=False))
+"#,
+        );
+
+        let result = run_python_blocking(
+            "python3",
+            script.path(),
+            "margin_audit",
+            "postgresql://test_user:secret@localhost:5432/tars_pos_db",
+            Duration::from_secs(5),
+        )
+        .expect("كان من المفترض أن ينجح السكربت المؤقت");
+
+        assert!(result.success);
+        assert_eq!(result.task, "margin_audit");
+        assert_eq!(result.insights_count, 1);
+        assert_eq!(result.exit_code, Some(0));
+        assert_eq!(result.recommendations.len(), 1);
+    }
+
+    #[test]
+    fn test_run_python_blocking_failure_captures_stderr() {
+        let script = write_temp_python_script(
+            r#"import sys
+sys.stderr.write("خطأ تجريبي: تعذر قراءة جدول المنتجات\n")
+sys.exit(2)
+"#,
+        );
+
+        let err = run_python_blocking(
+            "python3",
+            script.path(),
+            "full_analysis",
+            "postgresql://localhost/tars_pos_db",
+            Duration::from_secs(5),
+        )
+        .expect_err("كان من المفترض أن يفشل السكربت برمز خروج غير صفري");
+
+        assert!(
+            err.contains("تعذر قراءة جدول المنتجات"),
+            "الخطأ الفعلي: {}",
+            err
+        );
+        assert!(err.contains("Some(2)"), "الخطأ الفعلي: {}", err);
+    }
+
+    #[test]
+    fn test_run_python_blocking_timeout_kills_process() {
+        let script = write_temp_python_script(
+            r#"import time
+time.sleep(10)
+print('{"success": true, "task": "full_analysis", "insightsCount": 0, "summary": "late", "recommendations": []}')
+"#,
+        );
+
+        let started = Instant::now();
+        let err = run_python_blocking(
+            "python3",
+            script.path(),
+            "full_analysis",
+            "postgresql://localhost/tars_pos_db",
+            Duration::from_millis(250),
+        )
+        .expect_err("كان من المفترض أن يتوقف السكربت بسبب تجاوز المهلة الزمنية");
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "استغرق قتل العملية وقتاً أطول من اللازم!"
+        );
+        assert!(
+            err.contains("انتهت المهلة الزمنية"),
+            "رسالة الخطأ الفعلية: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_run_python_blocking_missing_script_file() {
+        let non_existent = Path::new("/tmp/tars_pos_definitely_missing_script_99999.py");
+
+        let err = run_python_blocking(
+            "python3",
+            non_existent,
+            "reorder_forecast",
+            "postgresql://localhost/tars_pos_db",
+            Duration::from_secs(5),
+        )
+        .expect_err("كان من المفترض أن يعيد خطأ لعدم وجود ملف السكربت");
+
+        assert!(
+            err.contains("غير موجود"),
+            "رسالة الخطأ الفعلية: {}",
+            err
+        );
+    }
 }

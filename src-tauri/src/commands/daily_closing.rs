@@ -1,62 +1,10 @@
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
-use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DailyClosingSummary {
-    pub daily_closing_id: i32,
-    pub opening_cash_balance: String,
-    pub cash_sales_inflow: String,
-    pub cash_expenses_outflow: String,
-    /// الرصيد المتوقع فعلياً داخل درج الكاش فقط (دون التحويلات أو البطاقات)
-    pub expected_cash_in_drawer: String,
-    pub actual_cash_counted: Option<String>,
-    pub cash_difference: Option<String>,
-    /// إجمالي التحويلات البنكية (مفصول تماماً عن درج الكاش)
-    pub bank_transfer_total: String,
-    /// إجمالي مدفوعات البطاقات البنكية (مفصول تماماً عن درج الكاش)
-    pub card_payments_total: String,
-    pub total_non_cash: String,
-    pub total_revenue_all_channels: String,
-    pub status: String,
-}
+pub use crate::validations::{compute_closing_math, DailyClosingSummary};
 
-/// دالة حساب معادلة إغلاق اليومية وفصل الكاش عن التحويل والبطاقات بدقة عشرية
-pub fn compute_closing_math(
-    daily_closing_id: i32,
-    opening_cash: Decimal,
-    cash_inflow: Decimal,
-    cash_outflow: Decimal,
-    bank_transfer_total: Decimal,
-    card_payments_total: Decimal,
-    actual_cash_counted: Option<Decimal>,
-    status: &str,
-) -> DailyClosingSummary {
-    let expected_cash = (opening_cash + cash_inflow - cash_outflow).round_dp(2);
-    let total_non_cash = (bank_transfer_total + card_payments_total).round_dp(2);
-    let total_revenue = (cash_inflow + total_non_cash).round_dp(2);
-
-    let cash_diff = actual_cash_counted.map(|counted| (counted.round_dp(2) - expected_cash).round_dp(2));
-
-    DailyClosingSummary {
-        daily_closing_id,
-        opening_cash_balance: opening_cash.round_dp(2).to_string(),
-        cash_sales_inflow: cash_inflow.round_dp(2).to_string(),
-        cash_expenses_outflow: cash_outflow.round_dp(2).to_string(),
-        expected_cash_in_drawer: expected_cash.to_string(),
-        actual_cash_counted: actual_cash_counted.map(|c| c.round_dp(2).to_string()),
-        cash_difference: cash_diff.map(|d| d.to_string()),
-        bank_transfer_total: bank_transfer_total.round_dp(2).to_string(),
-        card_payments_total: card_payments_total.round_dp(2).to_string(),
-        total_non_cash: total_non_cash.to_string(),
-        total_revenue_all_channels: total_revenue.to_string(),
-        status: status.to_string(),
-    }
-}
-
-/// قراءة بيانات الوردية من PostgreSQL وحساب إغلاق اليومية مع فصل الكاش عن التحويل البنكي
+/// قراءة بيانات الوردية من PostgreSQL وحساب إغلاق اليومية عبر validations::compute_closing_math
 pub async fn calculate_daily_closing_db(
     daily_closing_id: i32,
     actual_cash_counted: Option<String>,
@@ -137,7 +85,11 @@ pub async fn calculate_daily_closing_db(
         _ => None,
     };
 
-    let final_status = if persist_close { "closed" } else { &current_status };
+    let final_status = if persist_close {
+        "closed"
+    } else {
+        &current_status
+    };
 
     let summary = compute_closing_math(
         daily_closing_id,
