@@ -80,19 +80,21 @@ pub async fn calculate_daily_closing_db(
     let current_status: String = shift_row.get(1);
     let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
 
-    // 2. حساب مقبوضات الفواتير مفصولة حسب طريقة الدفع (cash vs bank_transfer vs card)
+    // 2. حساب مقبوضات الوردية (فواتير المبيعات + سندات القبض) مفصولة حسب طريقة الدفع
     let payment_rows = client
         .query(
-            "SELECT pm.code, COALESCE(SUM(ip.amount), 0)::text
-             FROM invoice_payments ip
-             JOIN sales_invoices si ON si.id = ip.sales_invoice_id
-             JOIN payment_methods pm ON pm.id = ip.payment_method_id
-             WHERE si.daily_closing_id = $1 AND si.status != 'cancelled'
-             GROUP BY pm.code",
+            "SELECT COALESCE(pm.code, CASE WHEN ta.type = 'cash_box' THEN 'cash' ELSE 'bank_transfer' END) AS code,
+                    COALESCE(SUM(tt.amount), 0)::text
+             FROM treasury_transactions tt
+             JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
+             LEFT JOIN payment_methods pm ON pm.id = tt.payment_method_id
+             WHERE tt.daily_closing_id = $1
+               AND tt.tx_type = 'inflow'
+             GROUP BY 1",
             &[&daily_closing_id],
         )
         .await
-        .map_err(|e| format!("خطأ في تجميع مدفوعات الفواتير: {}", e))?;
+        .map_err(|e| format!("خطأ في تجميع مقبوضات الوردية: {}", e))?;
 
     let mut cash_inflow = dec!(0);
     let mut bank_transfer_total = dec!(0);

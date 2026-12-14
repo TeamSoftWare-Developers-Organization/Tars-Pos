@@ -71,6 +71,13 @@ export const backupStatusEnum = pgEnum("backup_status", [
   "failed",  // فاشل
 ]);
 
+export const voucherPurposeEnum = pgEnum("voucher_purpose", [
+  "customer_debt",   // تحصيل مديونية عميل
+  "supplier_payment",// سداد مستحقات مورد
+  "operating_expense",// مصروف تشغيلي
+  "other",           // أخرى
+]);
+
 // ==========================================
 // 2. الإعدادات والمستخدمون
 // ==========================================
@@ -388,6 +395,93 @@ export const stockMovements = pgTable(
 );
 
 // ==========================================
+// 6-ب. سندات القبض والصرف والقيود المحاسبية المزدوجة
+// ==========================================
+
+export const receiptVouchers = pgTable(
+  "receipt_vouchers",
+  {
+    id: serial("id").primaryKey(),
+    voucherNumber: varchar("voucher_number", { length: 50 }).notNull().unique(),
+    purpose: voucherPurposeEnum("purpose").default("customer_debt").notNull(),
+    customerId: integer("customer_id").references(() => customers.id, { onDelete: "restrict" }),
+    paymentMethodId: integer("payment_method_id")
+      .references(() => paymentMethods.id, { onDelete: "restrict" })
+      .notNull(),
+    treasuryAccountId: integer("treasury_account_id")
+      .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+      .notNull(),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    description: text("description"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_receipt_vouchers_customer").on(table.customerId),
+    index("idx_receipt_vouchers_created_at").on(table.createdAt),
+  ]
+);
+
+export const paymentVouchers = pgTable(
+  "payment_vouchers",
+  {
+    id: serial("id").primaryKey(),
+    voucherNumber: varchar("voucher_number", { length: 50 }).notNull().unique(),
+    purpose: voucherPurposeEnum("purpose").default("supplier_payment").notNull(),
+    supplierId: integer("supplier_id").references(() => suppliers.id, { onDelete: "restrict" }),
+    expenseCategory: varchar("expense_category", { length: 100 }),
+    paymentMethodId: integer("payment_method_id")
+      .references(() => paymentMethods.id, { onDelete: "restrict" })
+      .notNull(),
+    treasuryAccountId: integer("treasury_account_id")
+      .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+      .notNull(),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    description: text("description"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_payment_vouchers_supplier").on(table.supplierId),
+    index("idx_payment_vouchers_created_at").on(table.createdAt),
+  ]
+);
+
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: serial("id").primaryKey(),
+    entryNumber: varchar("entry_number", { length: 50 }).notNull().unique(),
+    referenceType: varchar("reference_type", { length: 50 }).notNull(), // sales_invoice, purchase_invoice, receipt_voucher, payment_voucher, treasury_transfer
+    referenceId: integer("reference_id"),
+    description: text("description").notNull(),
+    totalDebit: numeric("total_debit", { precision: 14, scale: 2 }).notNull(),
+    totalCredit: numeric("total_credit", { precision: 14, scale: 2 }).notNull(),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_journal_entries_ref").on(table.referenceType, table.referenceId),
+  ]
+);
+
+export const journalEntryLines = pgTable("journal_entry_lines", {
+  id: serial("id").primaryKey(),
+  journalEntryId: integer("journal_entry_id")
+    .references(() => journalEntries.id, { onDelete: "cascade" })
+    .notNull(),
+  accountCode: varchar("account_code", { length: 50 }).notNull(), // e.g., 1101 (خزينة الكاش), 1102 (البنك), 1201 (العملاء), 2101 (الموردون), 4101 (المبيعات)
+  accountName: varchar("account_name", { length: 120 }).notNull(),
+  debit: numeric("debit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  credit: numeric("credit", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  memo: text("memo"),
+});
+
+// ==========================================
 // 7. الجرد الدوري والفروقات، سجل النسخ الاحتياطي، وتوقعات الذكاء الاصطناعي
 // ==========================================
 
@@ -531,5 +625,54 @@ export const invoicePaymentsRelations = relations(invoicePayments, ({ one }) => 
   treasuryAccount: one(treasuryAccounts, {
     fields: [invoicePayments.treasuryAccountId],
     references: [treasuryAccounts.id],
+  }),
+}));
+
+export const receiptVouchersRelations = relations(receiptVouchers, ({ one }) => ({
+  customer: one(customers, {
+    fields: [receiptVouchers.customerId],
+    references: [customers.id],
+  }),
+  paymentMethod: one(paymentMethods, {
+    fields: [receiptVouchers.paymentMethodId],
+    references: [paymentMethods.id],
+  }),
+  treasuryAccount: one(treasuryAccounts, {
+    fields: [receiptVouchers.treasuryAccountId],
+    references: [treasuryAccounts.id],
+  }),
+  dailyClosing: one(dailyClosings, {
+    fields: [receiptVouchers.dailyClosingId],
+    references: [dailyClosings.id],
+  }),
+}));
+
+export const paymentVouchersRelations = relations(paymentVouchers, ({ one }) => ({
+  supplier: one(suppliers, {
+    fields: [paymentVouchers.supplierId],
+    references: [suppliers.id],
+  }),
+  paymentMethod: one(paymentMethods, {
+    fields: [paymentVouchers.paymentMethodId],
+    references: [paymentMethods.id],
+  }),
+  treasuryAccount: one(treasuryAccounts, {
+    fields: [paymentVouchers.treasuryAccountId],
+    references: [treasuryAccounts.id],
+  }),
+  dailyClosing: one(dailyClosings, {
+    fields: [paymentVouchers.dailyClosingId],
+    references: [dailyClosings.id],
+  }),
+}));
+
+export const journalEntriesRelations = relations(journalEntries, ({ many }) => ({
+  lines: many(journalEntryLines),
+}));
+
+export const journalEntryLinesRelations = relations(journalEntryLines, ({ one }) => ({
+  journalEntry: one(journalEntries, {
+    fields: [journalEntryLines.journalEntryId],
+    references: [journalEntries.id],
   }),
 }));

@@ -46,6 +46,9 @@ export interface InvoiceAuditReport {
   warnings: string[];
 }
 
+/** اسم مرادف لنتيجة أمر Rust verify_invoice لتمريرها مباشرة إلى createSalesInvoice */
+export type RustVerifyInvoiceResult = InvoiceAuditReport;
+
 export interface DailyClosingSummary {
   dailyClosingId: number;
   openingCashBalance: string;
