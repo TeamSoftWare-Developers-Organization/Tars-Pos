@@ -1,0 +1,251 @@
+import React, { useEffect, useState } from "react";
+import {
+  Boxes,
+  BrainCircuit,
+  Calculator,
+  CheckCircle2,
+  ClipboardCheck,
+  DatabaseBackup,
+  FilePlus2,
+  Moon,
+  Receipt,
+  ShoppingBag,
+  Sun,
+  Wifi,
+} from "lucide-react";
+import type { BackupResult, PosBootstrapData } from "./tauri-types";
+import { PosScreen } from "./components/PosScreen";
+import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
+import { DailyClosingPage } from "./pages/DailyClosingPage";
+import { AiInsightsPage } from "./pages/AiInsightsPage";
+import {
+  type ActiveInventoryTab,
+  InventoryWorkspacePage,
+} from "./pages/InventoryWorkspacePage";
+
+export type AppSectionId =
+  | "pos"
+  | "debts"
+  | "inventory"
+  | "purchases"
+  | "periodic_audit"
+  | "daily_closing"
+  | "ai_insights";
+
+interface AppShellProps {
+  data: PosBootstrapData;
+  loading: boolean;
+  error: string | null;
+  onRefreshData: () => Promise<void>;
+}
+
+const NAV_ITEMS: {
+  id: AppSectionId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "pos", label: "نقطة البيع (POS)", icon: ShoppingBag },
+  { id: "debts", label: "الديون وسندات القبض", icon: Receipt },
+  { id: "inventory", label: "المخزون وقطع الغيار", icon: Boxes },
+  { id: "purchases", label: "فواتير المشتريات", icon: FilePlus2 },
+  { id: "periodic_audit", label: "الجرد الدوري والفروقات", icon: ClipboardCheck },
+  { id: "daily_closing", label: "إغلاق اليومية", icon: Calculator },
+  { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", icon: BrainCircuit },
+];
+
+export function AppShell({
+  data,
+  loading,
+  error,
+  onRefreshData,
+}: AppShellProps) {
+  const [activeSection, setActiveSection] = useState<AppSectionId>("pos");
+  const [darkMode, setDarkMode] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  const isTauriRuntime = Boolean(
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add("dark");
+    else root.classList.remove("dark");
+  }, [darkMode]);
+
+  const handleQuickBackup = async () => {
+    setBackingUp(true);
+    setBackupNotice(null);
+    try {
+      const internals = (window as unknown as {
+        __TAURI_INTERNALS__?: {
+          invoke: <R>(c: string, a?: Record<string, unknown>) => Promise<R>;
+        };
+      }).__TAURI_INTERNALS__;
+
+      if (!internals?.invoke) {
+        setBackupNotice("النسخ الاحتياطي السريع يعمل داخل تطبيق سطح المكتب Tauri.");
+        return;
+      }
+
+      const res = await internals.invoke<BackupResult>(
+        "create_database_backup",
+        { backupType: "manual_quick" }
+      );
+      setBackupNotice(
+        res.success
+          ? `تم أخذ نسخة احتياطية بنجاح (${res.filePath})`
+          : "تعذر إنشاء النسخة الاحتياطية."
+      );
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const inventoryTabForSection: ActiveInventoryTab =
+    activeSection === "purchases"
+      ? "purchases"
+      : activeSection === "periodic_audit"
+        ? "periodic"
+        : "products";
+
+  return (
+    <div
+      dir="rtl"
+      className="flex min-h-screen bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100"
+    >
+      {/* القائمة الجانبية (Sidebar) */}
+      <aside className="flex w-64 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-600 font-black text-white shadow">
+            ت
+          </div>
+          <div>
+            <h1 className="text-base font-extrabold text-slate-900 dark:text-white">
+              Tars POS — تَرس
+            </h1>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              قطع الغيار، الزيوت والخزينة
+            </p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1.5 p-3">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
+                  isActive
+                    ? item.id === "ai_insights"
+                      ? "bg-indigo-600 text-white shadow"
+                      : "bg-amber-600 text-white shadow"
+                    : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <div className="flex items-center gap-2">
+            <Wifi className="h-3.5 w-3.5 text-emerald-500" />
+            <span>
+              البيئة: {isTauriRuntime ? "Tauri Desktop (محلي)" : "وضع التطوير (Web)"}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* المحتوى الرئيسي */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* الشريط العلوي */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-extrabold text-slate-800 dark:text-slate-100">
+            {NAV_ITEMS.find((i) => i.id === activeSection)?.label}
+          </h2>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={backingUp}
+              onClick={handleQuickBackup}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-600 px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+            >
+              <DatabaseBackup className="h-4 w-4" />
+              <span>{backingUp ? "جاري النسخ..." : "نسخ احتياطي سريع"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              title="تبديل الوضع الليلي/النهاري"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-400"
+            >
+              {darkMode ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto p-6">
+          {backupNotice && (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{backupNotice}</span>
+            </div>
+          )}
+
+          {error && (
+            <div className="mb-4 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="py-20 text-center text-slate-500 dark:text-slate-400">
+              جاري تحميل بيانات النظام...
+            </div>
+          ) : activeSection === "pos" ? (
+            <PosScreen
+              openShift={data.openShift}
+              products={data.products}
+              customers={data.customers}
+              defaultWarehouseId={data.defaultWarehouseId}
+              onRefreshData={onRefreshData}
+            />
+          ) : activeSection === "debts" ? (
+            <CustomerDebtsScreen
+              openShift={data.openShift}
+              customers={data.customers}
+              onRefreshData={onRefreshData}
+            />
+          ) : activeSection === "inventory" ||
+            activeSection === "purchases" ||
+            activeSection === "periodic_audit" ? (
+            <InventoryWorkspacePage initialTab={inventoryTabForSection} />
+          ) : activeSection === "daily_closing" ? (
+            <DailyClosingPage onClosingCompleted={onRefreshData} />
+          ) : (
+            <AiInsightsPage />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default AppShell;
