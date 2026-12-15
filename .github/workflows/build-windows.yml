@@ -113,6 +113,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          args: --features desktop
           tagName: v__VERSION__
           releaseName: "Tars POS v__VERSION__ (Windows)"
           releaseBody: "نسخة Windows المحمولة الكاملة من Tars POS (تشمل PostgreSQL المدمج ومحرك AI المحلي)."
