@@ -6,8 +6,13 @@ import {
   CheckCircle2,
   CreditCard,
   DatabaseBackup,
+  Printer,
   RefreshCw,
 } from "lucide-react";
+import {
+  DailyClosingReportPrint,
+  type DailyClosingReportPrintData,
+} from "../components/print/DailyClosingReportPrint";
 import type {
   BackupResult,
   DailyClosingVariances,
@@ -90,6 +95,8 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [printReportData, setPrintReportData] =
+    useState<DailyClosingReportPrintData | null>(null);
 
   // إعادة حساب الفروقات الثلاثة تلقائياً عبر أمر Rust `calculate_daily_closing_variances`
   useEffect(() => {
@@ -383,7 +390,28 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
           />
         </label>
 
-        <div className="mt-4 flex justify-end">
+        <div className="mt-4 flex flex-wrap justify-end gap-3">
+          <button
+            type="button"
+            disabled={!variances}
+            onClick={() => {
+              if (!variances) return;
+              setPrintReportData({
+                closingDate: new Date().toLocaleString("ar-EG"),
+                openingCash,
+                cashIn,
+                cashOut,
+                variances,
+                notes,
+              });
+              setTimeout(() => window.print(), 120);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+          >
+            <Printer className="h-4 w-4" />
+            <span>طباعة تقرير إغلاق اليومية (A4)</span>
+          </button>
+
           <button
             type="button"
             disabled={submitting}
@@ -399,6 +427,9 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
           </button>
         </div>
       </div>
+
+      {/* قالب طباعة تقرير إغلاق اليومية A4 يظهر فقط عند الطباعة */}
+      <DailyClosingReportPrint data={printReportData} />
     </div>
   );
 }

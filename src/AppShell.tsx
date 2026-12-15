@@ -18,6 +18,7 @@ import { PosScreen } from "./components/PosScreen";
 import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
+import { BackupRestorePage } from "./pages/BackupRestorePage";
 import {
   type ActiveInventoryTab,
   InventoryWorkspacePage,
@@ -30,7 +31,8 @@ export type AppSectionId =
   | "purchases"
   | "periodic_audit"
   | "daily_closing"
-  | "ai_insights";
+  | "ai_insights"
+  | "backup_restore";
 
 interface AppShellProps {
   data: PosBootstrapData;
@@ -51,6 +53,7 @@ const NAV_ITEMS: {
   { id: "periodic_audit", label: "الجرد الدوري والفروقات", icon: ClipboardCheck },
   { id: "daily_closing", label: "إغلاق اليومية", icon: Calculator },
   { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", icon: BrainCircuit },
+  { id: "backup_restore", label: "النسخ الاحتياطي والاستعادة", icon: DatabaseBackup },
 ];
 
 export function AppShell({
@@ -239,8 +242,10 @@ export function AppShell({
             <InventoryWorkspacePage initialTab={inventoryTabForSection} />
           ) : activeSection === "daily_closing" ? (
             <DailyClosingPage onClosingCompleted={onRefreshData} />
-          ) : (
+          ) : activeSection === "ai_insights" ? (
             <AiInsightsPage />
+          ) : (
+            <BackupRestorePage />
           )}
         </main>
       </div>

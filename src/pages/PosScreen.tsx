@@ -6,11 +6,16 @@ import {
   CheckCircle2,
   CreditCard,
   Plus,
+  Printer,
   ShieldCheck,
   ShoppingCart,
   Trash2,
   UserCheck,
 } from "lucide-react";
+import {
+  InvoiceReceiptPrint,
+  type InvoiceReceiptPrintData,
+} from "../components/print/InvoiceReceiptPrint";
 import type {
   InvoiceAuditRequest,
   InvoicePaymentInput,
@@ -103,6 +108,7 @@ export function PosScreen({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [printData, setPrintData] = useState<InvoiceReceiptPrintData | null>(null);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId) ?? null,
@@ -276,6 +282,33 @@ export function PosScreen({
       setSuccessMsg(
         `تم اعتماد وحفظ الفاتورة بنجاح (الإجمالي: ${verified.calculatedTotal} | كاش: ${verified.cashPaid} | تحويل: ${verified.bankTransferPaid} | آجل: ${verified.remainingCredit})`
       );
+      setPrintData({
+        invoiceNumber: `INV-${Date.now()}`,
+        dateTime: new Date().toLocaleString("ar-EG"),
+        customerName: selectedCustomer?.name ?? null,
+        items: cart.map((l) => {
+          const q = Number.parseFloat(l.quantity || "0") || 0;
+          const p = Number.parseFloat(l.unitPrice || "0") || 0;
+          const d = Number.parseFloat(l.discount || "0") || 0;
+          return {
+            productName: l.productName,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            lineTotal: (q * p - d).toFixed(2),
+          };
+        }),
+        subtotal: verified.calculatedSubtotal,
+        discountAmount: (Number.parseFloat(discountAmount) || 0).toFixed(2),
+        taxAmount: (Number.parseFloat(taxAmount) || 0).toFixed(2),
+        totalAmount: verified.calculatedTotal,
+        cashPaid: verified.cashPaid,
+        bankTransferPaid: verified.bankTransferPaid,
+        bankTransferRef: bankTransferRef.trim() || null,
+        cardPaid: verified.cardPaid,
+        cardRef: cardRef.trim() || null,
+        remainingCredit: verified.remainingCredit,
+      });
+      setTimeout(() => window.print(), 120);
       setCart([]);
       setCashAmount("0.00");
       setBankTransferAmount("0.00");
@@ -582,6 +615,16 @@ export function PosScreen({
 
           <button
             type="button"
+            disabled={!printData}
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200"
+          >
+            <Printer className="h-4 w-4" />
+            <span>طباعة آخر إيصال</span>
+          </button>
+
+          <button
+            type="button"
             disabled={saving || cart.length === 0 || (auditReport !== null && !auditReport.isValid)}
             onClick={handleCompleteSale}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-extrabold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
@@ -591,6 +634,9 @@ export function PosScreen({
           </button>
         </div>
       </div>
+
+      {/* قالب طباعة الإيصال الحراري (80mm) يظهر فقط عند الطباعة */}
+      <InvoiceReceiptPrint data={printData} />
     </div>
   );
 }
