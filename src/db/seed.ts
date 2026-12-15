@@ -7,6 +7,7 @@ import {
   systemSettings,
   warehouses,
 } from "./schema";
+import { seedAuthRolesAndAdmin } from "./seed-auth";
 
 async function seed() {
   console.log("🚀 بدء زراعة البيانات الأساسية لنظام Tars POS (تَرس POS)...");
@@ -131,6 +132,9 @@ async function seed() {
       .onConflictDoNothing({ target: accounts.code });
 
     console.log("✅ تم تجهيز شجرة الحسابات الأساسية للقيد المزدوج.");
+
+    // 6. زراعة الأدوار والصلاحيات والمستخدم الأولي (admin) بشكل آمن ضد التكرار
+    await seedAuthRolesAndAdmin(tx);
   });
 
   console.log("🎉 اكتملت عملية الزراعة (Seed) بنجاح!");
