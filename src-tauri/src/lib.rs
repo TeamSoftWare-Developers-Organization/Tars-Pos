@@ -33,7 +33,10 @@ use commands::sales_and_receipts::{
 
 // ==========================================
 // أوامر Tauri الرسمية (تُفعّل مع feature = "desktop")
+// توضع في وحدة فرعية لتفادي تعارض ماكرو Tauri v2 في جذر المكتبة (E0255)
 // ==========================================
+pub mod tauri_commands {
+    use super::*;
 
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn verify_invoice(request: InvoiceAuditRequest) -> Result<InvoiceAuditReport, String> {
@@ -171,6 +174,8 @@ pub async fn print_raw_receipt_linux(
         .map_err(|e| format!("خطأ في خيط الطباعة الصامتة: {}", e))?
 }
 
+} // mod tauri_commands
+
 #[cfg(feature = "desktop")]
 pub fn run() {
     use embedded_pg::{
@@ -206,23 +211,23 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            verify_invoice,
-            calculate_daily_closing_variances,
-            calculate_daily_closing,
-            close_daily_shift,
-            create_database_backup,
-            restore_database_backup,
-            run_ai_engine,
-            run_local_ai_engine,
-            create_sales_invoice,
-            create_customer_receipt,
-            get_customers_with_debts,
-            get_customer_statement,
-            open_daily_shift,
-            get_pos_bootstrap_data,
-            print_raw_receipt_linux,
-            hash_password,
-            verify_password,
+            tauri_commands::verify_invoice,
+            tauri_commands::calculate_daily_closing_variances,
+            tauri_commands::calculate_daily_closing,
+            tauri_commands::close_daily_shift,
+            tauri_commands::create_database_backup,
+            tauri_commands::restore_database_backup,
+            tauri_commands::run_ai_engine,
+            tauri_commands::run_local_ai_engine,
+            tauri_commands::create_sales_invoice,
+            tauri_commands::create_customer_receipt,
+            tauri_commands::get_customers_with_debts,
+            tauri_commands::get_customer_statement,
+            tauri_commands::open_daily_shift,
+            tauri_commands::get_pos_bootstrap_data,
+            tauri_commands::print_raw_receipt_linux,
+            tauri_commands::hash_password,
+            tauri_commands::verify_password,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])
