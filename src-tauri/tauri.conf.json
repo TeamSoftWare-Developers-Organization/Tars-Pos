@@ -25,6 +25,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "icon": ["icons/icon.ico"],
     "resources": [
       "../pg-runtime/pgsql/**/*",
       "../ai-engine/dist/tars-ai-engine.exe",
