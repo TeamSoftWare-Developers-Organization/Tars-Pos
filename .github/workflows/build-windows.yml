@@ -16,8 +16,15 @@ jobs:
       PG_WIN_VERSION: "18.3-1"
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repoUrl = "https://x-access-token:$env:GITHUB_TOKEN@github.com/$env:GITHUB_REPOSITORY.git"
+          git clone --depth 1 --branch "$env:GITHUB_REF_NAME" "$repoUrl" .
+          git status --short
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
