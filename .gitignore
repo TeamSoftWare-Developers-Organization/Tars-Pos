@@ -11,5 +11,7 @@ ai-engine/.venv/
 .env
 .env.local
 backups/
+pg-runtime/
+pg-data/
 *.log
 .DS_Store

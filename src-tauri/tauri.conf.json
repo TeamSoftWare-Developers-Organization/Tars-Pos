@@ -27,7 +27,8 @@
     "targets": "all",
     "resources": [
       "../ai-engine/main.py",
-      "../drizzle/migrations/*"
+      "../drizzle/migrations/*",
+      "../pg-runtime/pgsql/**/*"
     ]
   }
 }

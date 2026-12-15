@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod db;
+pub mod embedded_pg;
 pub mod validations;
 pub mod financial_validator;
 
@@ -142,7 +143,38 @@ pub async fn print_raw_receipt_linux(
 
 #[cfg(feature = "desktop")]
 pub fn run() {
-    tauri::Builder::default()
+    use embedded_pg::{
+        resolve_pg_bin_dir, start_embedded_postgres, stop_embedded_postgres, EmbeddedPgConfig,
+        PgRuntimeState,
+    };
+    use std::sync::Mutex;
+    use tauri::Manager;
+
+    let app = tauri::Builder::default()
+        .manage(PgRuntimeState {
+            config: Mutex::new(EmbeddedPgConfig::default()),
+        })
+        .setup(|app| {
+            let res_dir = app.path().resource_dir().ok();
+            let bin_dir = resolve_pg_bin_dir(res_dir.as_deref());
+
+            // نطاق Mutex قصير ومحدود لاستخراج نسخة قبل تشغيل pg_ctl
+            let cfg_clone = {
+                let state = app.state::<PgRuntimeState>();
+                let mut guard = state.config.lock().unwrap();
+                guard.bin_dir = bin_dir;
+                guard.clone()
+            };
+
+            if let Ok(started) = start_embedded_postgres(&cfg_clone) {
+                if started {
+                    let state = app.state::<PgRuntimeState>();
+                    let mut guard = state.config.lock().unwrap();
+                    guard.started_by_app = true;
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             verify_invoice,
             calculate_daily_closing_variances,
@@ -160,8 +192,19 @@ pub fn run() {
             get_pos_bootstrap_data,
             print_raw_receipt_linux,
         ])
-        .run(tauri::generate_context!())
-        .expect("خطأ أثناء تشغيل تطبيق Tars POS عبر Tauri");
+        .build(tauri::generate_context!())
+        .expect("خطأ أثناء تهيئة تطبيق Tars POS عبر Tauri");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let cfg_clone = {
+                let state = app_handle.state::<PgRuntimeState>();
+                let guard = state.config.lock().unwrap();
+                guard.clone()
+            };
+            let _ = stop_embedded_postgres(&cfg_clone);
+        }
+    });
 }
 
 // ==========================================
