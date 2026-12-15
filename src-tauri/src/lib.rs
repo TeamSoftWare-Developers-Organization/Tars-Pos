@@ -364,7 +364,10 @@ mod tests {
         );
         let auto_bin = resolve_python_bin(None);
         assert!(
-            auto_bin == "python3" || auto_bin.ends_with("/.venv/bin/python"),
+            auto_bin == "python3"
+                || auto_bin == "python"
+                || auto_bin.ends_with("/.venv/bin/python")
+                || auto_bin.ends_with("/.venv/Scripts/python.exe"),
             "Unexpected python bin: {}",
             auto_bin
         );
