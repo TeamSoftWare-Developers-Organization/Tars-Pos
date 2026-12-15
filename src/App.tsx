@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { PosBootstrapData } from "./tauri-types";
 import { getPosBootstrapData } from "./services/tauriApi";
 import type { AuthenticatedSession } from "./services/auth.service";
@@ -7,6 +8,10 @@ import {
   LoginScreen,
   SessionLockOverlay,
 } from "./components/auth/AuthSessionGate";
+import {
+  LicenseActivationScreen,
+  type LicenseCheckStatus,
+} from "./components/licensing/LicenseActivationScreen";
 import { AppShell } from "./AppShell";
 
 const EMPTY_BOOTSTRAP: PosBootstrapData = {
@@ -19,6 +24,10 @@ const EMPTY_BOOTSTRAP: PosBootstrapData = {
 const INACTIVITY_LOCK_MS = 10 * 60 * 1000; // قفل تلقائي بعد 10 دقائق من الخمول
 
 export function App() {
+  const [licenseOk, setLicenseOk] = useState<boolean>(false);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseCheckStatus | null>(
+    null
+  );
   const [session, setSession] = useState<AuthenticatedSession | null>(
     DEV_ADMIN_SESSION
   );
@@ -26,6 +35,17 @@ export function App() {
   const [data, setData] = useState<PosBootstrapData>(EMPTY_BOOTSTRAP);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    invoke<LicenseCheckStatus>("check_app_license")
+      .then((res) => {
+        setLicenseStatus(res);
+        setLicenseOk(res.is_valid);
+      })
+      .catch(() => {
+        setLicenseOk(false);
+      });
+  }, []);
 
   const bootstrapData = useCallback(async () => {
     try {
@@ -80,6 +100,18 @@ export function App() {
       username: username.trim().toLowerCase(),
     };
   };
+
+  if (!licenseOk) {
+    return (
+      <LicenseActivationScreen
+        initialStatus={licenseStatus}
+        onActivated={(activated) => {
+          setLicenseStatus(activated);
+          setLicenseOk(activated.is_valid);
+        }}
+      />
+    );
+  }
 
   if (!session) {
     return (

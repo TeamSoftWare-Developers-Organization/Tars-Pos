@@ -9,4 +9,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
   },
+  build: {
+    sourcemap: false,
+  },
 });

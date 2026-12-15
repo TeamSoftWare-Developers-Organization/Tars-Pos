@@ -1,10 +1,14 @@
 pub mod commands;
 pub mod db;
 pub mod embedded_pg;
+pub mod licensing;
 pub mod validations;
 pub mod financial_validator;
 
-use commands::ai_engine::{run_ai_engine_async, AiEngineRunResult, RunAiEngineRequest};
+use commands::ai_engine::{
+    run_ai_engine_async, run_ai_engine_with_resource_dir_async, AiEngineRunResult,
+    RunAiEngineRequest,
+};
 use commands::auth::{hash_password_impl, verify_password_impl};
 use commands::backup::{
     restore_database_backup_safe, RestoreBackupRequest, RestoreBackupResult,
@@ -81,7 +85,18 @@ pub async fn restore_database_backup(
     restore_database_backup_safe(request).await
 }
 
-#[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn run_ai_engine(
+    app: tauri::AppHandle,
+    request: Option<RunAiEngineRequest>,
+) -> Result<AiEngineRunResult, String> {
+    use tauri::Manager;
+    let res_dir = app.path().resource_dir().ok();
+    run_ai_engine_with_resource_dir_async(request, res_dir).await
+}
+
+#[cfg(not(feature = "desktop"))]
 pub async fn run_ai_engine(
     request: Option<RunAiEngineRequest>,
 ) -> Result<AiEngineRunResult, String> {
@@ -208,6 +223,8 @@ pub fn run() {
             print_raw_receipt_linux,
             hash_password,
             verify_password,
+            licensing::check_app_license,
+            licensing::activate_app_license,
         ])
         .build(tauri::generate_context!())
         .expect("خطأ أثناء تهيئة تطبيق Tars POS عبر Tauri");

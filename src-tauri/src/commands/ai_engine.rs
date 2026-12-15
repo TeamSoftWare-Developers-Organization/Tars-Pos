@@ -43,6 +43,27 @@ struct PythonAiPayload {
     pub recommendations: Vec<serde_json::Value>,
 }
 
+/// البحث عن الملف التنفيذي المدمج لمحرك الذكاء الاصطناعي (tars-ai-engine.exe على Windows)
+/// داخل مجلد موارد التطبيق (resource_dir) أو مسارات التوزيع المحلية
+pub fn resolve_bundled_ai_binary(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) {
+        "tars-ai-engine.exe"
+    } else {
+        "tars-ai-engine"
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(res) = resource_dir {
+        candidates.push(res.join(bin_name));
+        candidates.push(res.join("ai-engine").join("dist").join(bin_name));
+        candidates.push(res.join("_up_").join("ai-engine").join("dist").join(bin_name));
+    }
+    candidates.push(PathBuf::from("./ai-engine/dist").join(bin_name));
+    candidates.push(PathBuf::from("../ai-engine/dist").join(bin_name));
+
+    candidates.into_iter().find(|p| p.exists() && p.is_file())
+}
+
 /// اختيار مفسّر Python المناسب تلقائياً: الممرر صراحةً -> venv المحلي -> python3
 pub fn resolve_python_bin(custom_bin: Option<&str>) -> String {
     if let Some(bin) = custom_bin {
@@ -53,6 +74,8 @@ pub fn resolve_python_bin(custom_bin: Option<&str>) -> String {
     }
 
     let venv_candidates = [
+        "./ai-engine/.venv/Scripts/python.exe",
+        "../ai-engine/.venv/Scripts/python.exe",
         "./ai-engine/.venv/bin/python",
         "../ai-engine/.venv/bin/python",
         "./.venv/bin/python",
@@ -63,7 +86,11 @@ pub fn resolve_python_bin(custom_bin: Option<&str>) -> String {
         }
     }
 
-    "python3".to_string()
+    if cfg!(windows) {
+        "python".to_string()
+    } else {
+        "python3".to_string()
+    }
 }
 
 /// حل مسار سكربت main.py مع التحقق من وجوده فعلياً على القرص
@@ -216,14 +243,15 @@ pub fn run_python_blocking(
     })
 }
 
-/// قراءة إعدادات البيئة وتمريرها إلى run_python_blocking
-pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRunResult, String> {
+/// قراءة إعدادات البيئة وتمريرها إلى run_python_blocking (أو تشغيل الثنائي المدمج إن وُجد)
+pub fn execute_ai_script_blocking_with_resource_dir(
+    req: RunAiEngineRequest,
+    resource_dir: Option<&Path>,
+) -> Result<AiEngineRunResult, String> {
     let _ = dotenvy::dotenv();
     let database_url = env::var("DATABASE_URL")
         .map_err(|_| "متغير DATABASE_URL غير مضبوط في البيئة.".to_string())?;
 
-    let python_bin = resolve_python_bin(req.python_bin.as_deref());
-    let script_path = resolve_ai_script_path(req.script_path.as_deref())?;
     let task_name = req
         .task
         .as_deref()
@@ -233,6 +261,33 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
         .to_string();
 
     let timeout_secs = req.timeout_seconds.unwrap_or(45).clamp(1, 300);
+
+    // على Windows أو في النسخة المحزّمة: استخدام tars-ai-engine.exe من resource_dir إن لم يُمرّر سكربت مخصص
+    let has_custom_override = req
+        .python_bin
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+        || req
+            .script_path
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+
+    if !has_custom_override {
+        if let Some(bundled_bin) = resolve_bundled_ai_binary(resource_dir) {
+            return run_bundled_ai_binary_blocking(
+                &bundled_bin,
+                &task_name,
+                &database_url,
+                Duration::from_secs(timeout_secs),
+            );
+        }
+    }
+
+    let python_bin = resolve_python_bin(req.python_bin.as_deref());
+    let script_path = resolve_ai_script_path(req.script_path.as_deref())?;
+
     run_python_blocking(
         &python_bin,
         &script_path,
@@ -242,9 +297,115 @@ pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRun
     )
 }
 
-/// دالة async غير حاجبة تستدعي execute_ai_script_blocking داخل tokio::task::spawn_blocking
-pub async fn run_ai_engine_async(
+/// تشغيل الملف التنفيذي المدمج (tars-ai-engine.exe / tars-ai-engine) مباشرة مع تمرير DATABASE_URL عبر env
+pub fn run_bundled_ai_binary_blocking(
+    binary_path: &Path,
+    task_name: &str,
+    database_url: &str,
+    timeout: Duration,
+) -> Result<AiEngineRunResult, String> {
+    if !binary_path.exists() {
+        return Err(format!(
+            "الملف التنفيذي لمحرك الذكاء الاصطناعي غير موجود في المسار: '{}'",
+            binary_path.display()
+        ));
+    }
+
+    let bin_str = binary_path.to_string_lossy().to_string();
+    let started_at = Instant::now();
+
+    let mut child = Command::new(binary_path)
+        .arg("--task")
+        .arg(task_name)
+        .env("DATABASE_URL", database_url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("تعذر تشغيل محرك الذكاء الاصطناعي المدمج '{}': {}", bin_str, e))?;
+
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| "تعذر فتح قناة stdout لمحرك الذكاء الاصطناعي المدمج".to_string())?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| "تعذر فتح قناة stderr لمحرك الذكاء الاصطناعي المدمج".to_string())?;
+
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout_pipe.read_to_string(&mut buf);
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stderr_pipe.read_to_string(&mut buf);
+        buf
+    });
+
+    let exit_status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started_at.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "انتهت المهلة الزمنية ({} ثانية) أثناء تشغيل محرك الذكاء الاصطناعي المدمج.",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("فشل مراقبة عملية محرك الذكاء الاصطناعي المدمج: {}", e));
+            }
+        }
+    };
+
+    let duration_ms = started_at.elapsed().as_millis() as u64;
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
+
+    if !exit_status.success() {
+        return Err(format!(
+            "فشل تنفيذ محرك الذكاء الاصطناعي المدمج (رمز الخروج {:?}): {}",
+            exit_status.code(),
+            stderr.trim()
+        ));
+    }
+
+    let parsed: PythonAiPayload = serde_json::from_str(stdout.trim()).map_err(|e| {
+        format!(
+            "تعذر قراءة مخرجات JSON من محرك الذكاء الاصطناعي المدمج: {} | stdout: {}",
+            e, stdout
+        )
+    })?;
+
+    Ok(AiEngineRunResult {
+        success: parsed.success,
+        task: parsed.task,
+        insights_count: parsed.insights_count,
+        summary: parsed.summary,
+        recommendations: parsed.recommendations,
+        exit_code: exit_status.code(),
+        duration_ms,
+        python_bin_used: bin_str.clone(),
+        script_path_used: bin_str,
+        stderr,
+    })
+}
+
+/// قراءة إعدادات البيئة وتمريرها إلى run_python_blocking
+pub fn execute_ai_script_blocking(req: RunAiEngineRequest) -> Result<AiEngineRunResult, String> {
+    execute_ai_script_blocking_with_resource_dir(req, None)
+}
+
+/// دالة async غير حاجبة تستدعي execute_ai_script_blocking_with_resource_dir داخل tokio::task::spawn_blocking
+pub async fn run_ai_engine_with_resource_dir_async(
     request: Option<RunAiEngineRequest>,
+    resource_dir: Option<PathBuf>,
 ) -> Result<AiEngineRunResult, String> {
     let req = request.unwrap_or(RunAiEngineRequest {
         task: Some("full_analysis".to_string()),
@@ -253,9 +414,18 @@ pub async fn run_ai_engine_async(
         timeout_seconds: Some(45),
     });
 
-    tokio::task::spawn_blocking(move || execute_ai_script_blocking(req))
-        .await
-        .map_err(|e| format!("خطأ في خيط تنفيذ محرك الذكاء الاصطناعي: {}", e))?
+    tokio::task::spawn_blocking(move || {
+        execute_ai_script_blocking_with_resource_dir(req, resource_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("خطأ في خيط تنفيذ محرك الذكاء الاصطناعي: {}", e))?
+}
+
+/// دالة async غير حاجبة تستدعي execute_ai_script_blocking داخل tokio::task::spawn_blocking
+pub async fn run_ai_engine_async(
+    request: Option<RunAiEngineRequest>,
+) -> Result<AiEngineRunResult, String> {
+    run_ai_engine_with_resource_dir_async(request, None).await
 }
 
 // ==========================================

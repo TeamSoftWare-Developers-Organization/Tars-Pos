@@ -24,11 +24,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
     "resources": [
-      "../ai-engine/main.py",
-      "../drizzle/migrations/*",
-      "../pg-runtime/pgsql/**/*"
+      "../pg-runtime/pgsql/**/*",
+      "../ai-engine/dist/tars-ai-engine.exe",
+      "../drizzle/migrations/**/*"
     ]
   }
 }

@@ -15,3 +15,18 @@ pg-runtime/
 pg-data/
 *.log
 .DS_Store
+
+# === حماية مفاتيح التوقيع وملفات تراخيص العملاء (Tars POS Licensing) ===
+*.lic
+*.key
+*.pem
+*private_key*
+*secret_key*
+tools/license-keygen/issued_licenses/
+issued_licenses/
+
+# === حماية ملفات النسخ الاحتياطي وقواعد البيانات المحلية ===
+*.tarsenc
+*.dump
+*.sql.gz
+pg-runtime/
