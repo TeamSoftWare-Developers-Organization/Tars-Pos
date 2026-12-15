@@ -9,16 +9,22 @@ import {
   FilePlus2,
   Moon,
   Receipt,
+  Settings,
   ShoppingBag,
   Sun,
   Wifi,
 } from "lucide-react";
 import type { BackupResult, PosBootstrapData } from "./tauri-types";
+import {
+  DEFAULT_SYSTEM_SETTINGS,
+  type TarsSystemSettings,
+} from "./services/settings.service";
 import { PosScreen } from "./components/PosScreen";
 import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
+import { SystemSettingsPage } from "./pages/SystemSettingsPage";
 import {
   type ActiveInventoryTab,
   InventoryWorkspacePage,
@@ -32,7 +38,8 @@ export type AppSectionId =
   | "periodic_audit"
   | "daily_closing"
   | "ai_insights"
-  | "backup_restore";
+  | "backup_restore"
+  | "settings";
 
 interface AppShellProps {
   data: PosBootstrapData;
@@ -54,6 +61,7 @@ const NAV_ITEMS: {
   { id: "daily_closing", label: "إغلاق اليومية", icon: Calculator },
   { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", icon: BrainCircuit },
   { id: "backup_restore", label: "النسخ الاحتياطي والاستعادة", icon: DatabaseBackup },
+  { id: "settings", label: "إعدادات النظام", icon: Settings },
 ];
 
 export function AppShell({
@@ -66,6 +74,9 @@ export function AppShell({
   const [darkMode, setDarkMode] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [liveSettings, setLiveSettings] = useState<TarsSystemSettings>(
+    DEFAULT_SYSTEM_SETTINGS
+  );
 
   const isTauriRuntime = Boolean(
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
@@ -128,10 +139,10 @@ export function AppShell({
           </div>
           <div>
             <h1 className="text-base font-extrabold text-slate-900 dark:text-white">
-              Tars POS — تَرس
+              {liveSettings.shopName}
             </h1>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              قطع الغيار، الزيوت والخزينة
+              معيار الربح والآجل: {liveSettings.targetProfitMarginPercent}% / {liveSettings.maxCreditRatio}%
             </p>
           </div>
         </div>
@@ -239,13 +250,21 @@ export function AppShell({
           ) : activeSection === "inventory" ||
             activeSection === "purchases" ||
             activeSection === "periodic_audit" ? (
-            <InventoryWorkspacePage initialTab={inventoryTabForSection} />
+            <InventoryWorkspacePage
+              initialTab={inventoryTabForSection}
+              key={inventoryTabForSection}
+            />
           ) : activeSection === "daily_closing" ? (
             <DailyClosingPage onClosingCompleted={onRefreshData} />
           ) : activeSection === "ai_insights" ? (
             <AiInsightsPage />
-          ) : (
+          ) : activeSection === "backup_restore" ? (
             <BackupRestorePage />
+          ) : (
+            <SystemSettingsPage
+              initialSettings={liveSettings}
+              onSettingsUpdated={(updated) => setLiveSettings(updated)}
+            />
           )}
         </main>
       </div>
