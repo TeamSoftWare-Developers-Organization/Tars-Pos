@@ -7,9 +7,12 @@ import {
   ClipboardCheck,
   DatabaseBackup,
   FilePlus2,
+  Lock,
+  LogOut,
   Moon,
   Receipt,
   Settings,
+  Shield,
   ShoppingBag,
   Sun,
   Wifi,
@@ -19,12 +22,18 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   type TarsSystemSettings,
 } from "./services/settings.service";
+import {
+  type AuthenticatedSession,
+  type PermissionCode,
+  hasPermission,
+} from "./services/auth.service";
 import { PosScreen } from "./components/PosScreen";
 import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
 import { SystemSettingsPage } from "./pages/SystemSettingsPage";
+import { UsersAndRolesPage } from "./pages/UsersAndRolesPage";
 import {
   type ActiveInventoryTab,
   InventoryWorkspacePage,
@@ -39,9 +48,13 @@ export type AppSectionId =
   | "daily_closing"
   | "ai_insights"
   | "backup_restore"
-  | "settings";
+  | "settings"
+  | "users";
 
 interface AppShellProps {
+  session: AuthenticatedSession;
+  onLockSession: () => void;
+  onLogout: () => void;
   data: PosBootstrapData;
   loading: boolean;
   error: string | null;
@@ -51,20 +64,25 @@ interface AppShellProps {
 const NAV_ITEMS: {
   id: AppSectionId;
   label: string;
+  permission: PermissionCode;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: "pos", label: "نقطة البيع (POS)", icon: ShoppingBag },
-  { id: "debts", label: "الديون وسندات القبض", icon: Receipt },
-  { id: "inventory", label: "المخزون وقطع الغيار", icon: Boxes },
-  { id: "purchases", label: "فواتير المشتريات", icon: FilePlus2 },
-  { id: "periodic_audit", label: "الجرد الدوري والفروقات", icon: ClipboardCheck },
-  { id: "daily_closing", label: "إغلاق اليومية", icon: Calculator },
-  { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", icon: BrainCircuit },
-  { id: "backup_restore", label: "النسخ الاحتياطي والاستعادة", icon: DatabaseBackup },
-  { id: "settings", label: "إعدادات النظام", icon: Settings },
+  { id: "pos", label: "نقطة البيع (POS)", permission: "pos.sell", icon: ShoppingBag },
+  { id: "debts", label: "الديون وسندات القبض", permission: "treasury.manage", icon: Receipt },
+  { id: "inventory", label: "المخزون وقطع الغيار", permission: "inventory.view", icon: Boxes },
+  { id: "purchases", label: "فواتير المشتريات", permission: "inventory.view", icon: FilePlus2 },
+  { id: "periodic_audit", label: "الجرد الدوري والفروقات", permission: "inventory.view", icon: ClipboardCheck },
+  { id: "daily_closing", label: "إغلاق اليومية", permission: "closing.manage", icon: Calculator },
+  { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", permission: "ai.view", icon: BrainCircuit },
+  { id: "backup_restore", label: "النسخ الاحتياطي والاستعادة", permission: "backup.manage", icon: DatabaseBackup },
+  { id: "settings", label: "إعدادات النظام", permission: "settings.manage", icon: Settings },
+  { id: "users", label: "المستخدمون والصلاحيات", permission: "users.manage", icon: Shield },
 ];
 
 export function AppShell({
+  session,
+  onLockSession,
+  onLogout,
   data,
   loading,
   error,
@@ -77,6 +95,19 @@ export function AppShell({
   const [liveSettings, setLiveSettings] = useState<TarsSystemSettings>(
     DEFAULT_SYSTEM_SETTINGS
   );
+
+  // عودة آمنة إلى أول شاشة مسموحة إذا تغيّرت الصلاحيات أو لم يملك المستخدم صلاحية الشاشة الحالية
+  useEffect(() => {
+    const currentItem = NAV_ITEMS.find((i) => i.id === activeSection);
+    if (!currentItem || !hasPermission(session, currentItem.permission)) {
+      const firstAllowed = NAV_ITEMS.find((i) =>
+        hasPermission(session, i.permission)
+      );
+      if (firstAllowed && firstAllowed.id !== activeSection) {
+        setActiveSection(firstAllowed.id);
+      }
+    }
+  }, [session, activeSection]);
 
   const isTauriRuntime = Boolean(
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
@@ -148,7 +179,7 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 space-y-1.5 p-3">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => hasPermission(session, item.permission)).map((item) => {
             const Icon = item.icon;
             const isActive = activeSection === item.id;
             return (
@@ -190,14 +221,36 @@ export function AppShell({
           </h2>
 
           <div className="flex items-center gap-2">
+            {hasPermission(session, "backup.manage") && (
+              <button
+                type="button"
+                disabled={backingUp}
+                onClick={handleQuickBackup}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-600 px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+              >
+                <DatabaseBackup className="h-4 w-4" />
+                <span>{backingUp ? "جاري النسخ..." : "نسخ احتياطي سريع"}</span>
+              </button>
+            )}
+
             <button
               type="button"
-              disabled={backingUp}
-              onClick={handleQuickBackup}
-              className="inline-flex items-center gap-2 rounded-xl border border-emerald-600 px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+              onClick={onLockSession}
+              title="قفل الجلسة السريع"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <DatabaseBackup className="h-4 w-4" />
-              <span>{backingUp ? "جاري النسخ..." : "نسخ احتياطي سريع"}</span>
+              <Lock className="h-3.5 w-3.5" />
+              <span>قفل</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              title="تسجيل الخروج"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>خروج</span>
             </button>
 
             <button
@@ -260,11 +313,13 @@ export function AppShell({
             <AiInsightsPage />
           ) : activeSection === "backup_restore" ? (
             <BackupRestorePage onRestoreSuccess={onRefreshData} />
-          ) : (
+          ) : activeSection === "settings" ? (
             <SystemSettingsPage
               initialSettings={liveSettings}
               onSettingsUpdated={(updated) => setLiveSettings(updated)}
             />
+          ) : (
+            <UsersAndRolesPage />
           )}
         </main>
       </div>

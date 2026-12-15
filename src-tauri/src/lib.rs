@@ -5,6 +5,7 @@ pub mod validations;
 pub mod financial_validator;
 
 use commands::ai_engine::{run_ai_engine_async, AiEngineRunResult, RunAiEngineRequest};
+use commands::auth::{hash_password_impl, verify_password_impl};
 use commands::backup::{
     restore_database_backup_safe, RestoreBackupRequest, RestoreBackupResult,
 };
@@ -132,6 +133,20 @@ pub async fn get_pos_bootstrap_data() -> Result<PosBootstrapData, String> {
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn hash_password(password: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || hash_password_impl(&password))
+        .await
+        .map_err(|e| format!("خطأ في خيط تشفير كلمة المرور: {}", e))?
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn verify_password(password: String, password_hash: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || verify_password_impl(&password, &password_hash))
+        .await
+        .map_err(|e| format!("خطأ في خيط التحقق من كلمة المرور: {}", e))?
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn print_raw_receipt_linux(
     receipt_text: String,
     printer_name: Option<String>,
@@ -191,6 +206,8 @@ pub fn run() {
             open_daily_shift,
             get_pos_bootstrap_data,
             print_raw_receipt_linux,
+            hash_password,
+            verify_password,
         ])
         .build(tauri::generate_context!())
         .expect("خطأ أثناء تهيئة تطبيق Tars POS عبر Tauri");

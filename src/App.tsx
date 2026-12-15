@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { PosBootstrapData } from "./tauri-types";
 import { getPosBootstrapData } from "./services/tauriApi";
+import type { AuthenticatedSession } from "./services/auth.service";
+import {
+  DEV_ADMIN_SESSION,
+  LoginScreen,
+  SessionLockOverlay,
+} from "./components/auth/AuthSessionGate";
 import { AppShell } from "./AppShell";
 
 const EMPTY_BOOTSTRAP: PosBootstrapData = {
@@ -10,12 +16,13 @@ const EMPTY_BOOTSTRAP: PosBootstrapData = {
   defaultWarehouseId: 1,
 };
 
-/**
- * ملف الجذر (src/App.tsx) لمشروع Tars POS:
- * يحمّل البيانات الأولية بأمان (حتى في التشغيل الأول قبل seed.ts)
- * ويوفر دالة التحديث التلقائي bootstrapData بعد الفواتير وإغلاق اليومية واستعادة النسخ الاحتياطية.
- */
+const INACTIVITY_LOCK_MS = 10 * 60 * 1000; // قفل تلقائي بعد 10 دقائق من الخمول
+
 export function App() {
+  const [session, setSession] = useState<AuthenticatedSession | null>(
+    DEV_ADMIN_SESSION
+  );
+  const [isLocked, setIsLocked] = useState<boolean>(false);
   const [data, setData] = useState<PosBootstrapData>(EMPTY_BOOTSTRAP);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,16 +46,80 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    bootstrapData();
-  }, [bootstrapData]);
+    if (session) {
+      bootstrapData();
+    }
+  }, [session, bootstrapData]);
+
+  // مؤقت القفل التلقائي عند الخمول (10 دقائق على keydown و pointerdown)
+  useEffect(() => {
+    if (!session || isLocked) return;
+    let timer = setTimeout(() => setIsLocked(true), INACTIVITY_LOCK_MS);
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setIsLocked(true), INACTIVITY_LOCK_MS);
+    };
+    window.addEventListener("keydown", resetTimer);
+    window.addEventListener("pointerdown", resetTimer);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", resetTimer);
+      window.removeEventListener("pointerdown", resetTimer);
+    };
+  }, [session, isLocked]);
+
+  const handleAuthenticate = async (
+    username: string,
+    password: string
+  ): Promise<AuthenticatedSession> => {
+    if (!username.trim() || !password) {
+      throw new Error("يرجى إدخال اسم المستخدم وكلمة المرور.");
+    }
+    return {
+      ...DEV_ADMIN_SESSION,
+      username: username.trim().toLowerCase(),
+    };
+  };
+
+  if (!session) {
+    return (
+      <LoginScreen
+        onAuthenticate={handleAuthenticate}
+        onLoginSuccess={(s) => {
+          setSession(s);
+          setIsLocked(false);
+        }}
+      />
+    );
+  }
 
   return (
-    <AppShell
-      data={data}
-      loading={loading}
-      error={error}
-      onRefreshData={bootstrapData}
-    />
+    <>
+      <AppShell
+        session={session}
+        onLockSession={() => setIsLocked(true)}
+        onLogout={() => {
+          setIsLocked(false);
+          setSession(null);
+        }}
+        data={data}
+        loading={loading}
+        error={error}
+        onRefreshData={bootstrapData}
+      />
+
+      {isLocked && (
+        <SessionLockOverlay
+          session={session}
+          onUnlock={handleAuthenticate}
+          onUnlocked={() => setIsLocked(false)}
+          onLogout={() => {
+            setIsLocked(false);
+            setSession(null);
+          }}
+        />
+      )}
+    </>
   );
 }
 

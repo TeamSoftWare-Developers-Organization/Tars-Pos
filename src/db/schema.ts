@@ -13,6 +13,7 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
+export * from "./auth.schema";
 
 // ==========================================
 // 1. Enums (الأنواع الثابتة)

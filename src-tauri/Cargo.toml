@@ -25,6 +25,8 @@ rust_decimal = { version = "1.36", features = ["serde-with-str", "db-tokio-postg
 rust_decimal_macros = "1.36"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs"] }
 tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
+argon2 = "0.5"
+password-hash = { version = "0.5", features = ["std"] }
 tauri = { version = "2", features = [], optional = true }
 
 [dev-dependencies]
