@@ -21,6 +21,7 @@ interface RestoreBackupResult {
 interface BackupRestorePageProps {
   initialLogs?: BackupLogRow[];
   onRefreshLogs?: () => Promise<BackupLogRow[]>;
+  onRestoreSuccess?: () => Promise<void> | void;
 }
 
 async function invokeTauri<T>(
@@ -44,6 +45,7 @@ async function invokeTauri<T>(
 export function BackupRestorePage({
   initialLogs = [],
   onRefreshLogs,
+  onRestoreSuccess,
 }: BackupRestorePageProps) {
   const [logs, setLogs] = useState<BackupLogRow[]>(initialLogs);
   const [selectedFilePath, setSelectedFilePath] = useState("");
@@ -64,6 +66,7 @@ export function BackupRestorePage({
       if (onRefreshLogs) {
         setLogs(await onRefreshLogs());
       }
+      await onRestoreSuccess?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -99,6 +102,7 @@ export function BackupRestorePage({
       if (onRefreshLogs) {
         setLogs(await onRefreshLogs());
       }
+      await onRestoreSuccess?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {

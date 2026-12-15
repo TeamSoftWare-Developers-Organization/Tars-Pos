@@ -2,7 +2,8 @@
    Tars POS (تَرس POS) — أنماط الطباعة الحرارية (80mm) وتقارير A4
    ========================================================================== */
 
-.print-only {
+.print-only,
+.print-only-sheet {
   display: none;
 }
 
@@ -27,12 +28,14 @@
     display: none !important;
   }
 
-  .print-only {
+  .print-only,
+  .print-only-sheet {
     display: block !important;
   }
 
   /* مقاس الإيصال الحراري 80mm */
-  .thermal-receipt-80mm {
+  .thermal-receipt-80mm,
+  .receipt-80mm {
     width: 72mm;
     max-width: 72mm;
     margin: 0 auto;
@@ -42,8 +45,9 @@
     color: #000000;
   }
 
-  /* مقاس تقرير إغلاق اليومية A4 */
-  .a4-closing-report {
+  /* مقاس تقرير إغلاق اليومية وكشف الحساب A4 */
+  .a4-closing-report,
+  .report-a4 {
     width: 100%;
     max-width: 190mm;
     margin: 0 auto;

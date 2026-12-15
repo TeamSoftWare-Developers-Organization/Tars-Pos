@@ -259,7 +259,7 @@ export function AppShell({
           ) : activeSection === "ai_insights" ? (
             <AiInsightsPage />
           ) : activeSection === "backup_restore" ? (
-            <BackupRestorePage />
+            <BackupRestorePage onRestoreSuccess={onRefreshData} />
           ) : (
             <SystemSettingsPage
               initialSettings={liveSettings}
