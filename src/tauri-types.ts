@@ -53,6 +53,8 @@ export interface DailyClosingSummary {
   cashSalesInflow: string;
   cashReceiptsInflow: string;
   cashExpensesOutflow: string;
+  salesReturnsCash: string;
+  salesReturnsBank: string;
   expectedCashInDrawer: string;
   actualCashCounted: string | null;
   cashDifference: string | null;
@@ -63,6 +65,8 @@ export interface DailyClosingSummary {
   totalNonCash: string;
   totalRevenueAllChannels: string;
   status: string;
+  openedAt?: string | null;
+  closedAt?: string | null;
 }
 
 export interface SaleItemInput {
@@ -209,6 +213,124 @@ export interface AiEngineResult {
   insightsCount: number;
   summary: string;
   recommendations: Record<string, unknown>[];
+}
+
+export interface ReturnItemInput {
+  productId: number;
+  quantity: string;
+  unitPrice: string;
+}
+
+export interface CreateSalesReturnRequest {
+  originalInvoiceId?: number | null;
+  customerId?: number | null;
+  warehouseId?: number | null;
+  dailyClosingId?: number | null;
+  refundMethod: "cash" | "bank_transfer" | "credit_offset";
+  referenceNumber?: string | null;
+  notes?: string | null;
+  createdByUserId?: number | null;
+  items: ReturnItemInput[];
+}
+
+export interface CreateSalesReturnResult {
+  returnId: number;
+  returnNumber: string;
+  dailyClosingId: number;
+  journalEntryId: number;
+  totalAmount: string;
+  refundMethod: string;
+}
+
+export interface CreatePurchaseReturnRequest {
+  originalPurchaseId?: number | null;
+  supplierId?: number | null;
+  warehouseId?: number | null;
+  settlementMethod: "cash" | "bank_transfer" | "supplier_offset";
+  referenceNumber?: string | null;
+  notes?: string | null;
+  createdByUserId?: number | null;
+  items: ReturnItemInput[];
+}
+
+export interface CreatePurchaseReturnResult {
+  returnId: number;
+  returnNumber: string;
+  journalEntryId: number;
+  totalAmount: string;
+  settlementMethod: string;
+}
+
+export interface InvoiceForReturnDto {
+  id: number;
+  invoiceNumber: string;
+  partyId: number | null;
+  partyName: string | null;
+  totalAmount: string;
+  createdAt: string;
+}
+
+export interface ReturnRecordDto {
+  id: number;
+  returnNumber: string;
+  returnType: "sales" | "purchase" | string;
+  partyName: string | null;
+  method: string;
+  totalAmount: string;
+  createdAt: string;
+  notes: string | null;
+}
+
+export interface SupplierDto {
+  id: number;
+  name: string;
+  currentBalance: string;
+}
+
+export interface ReturnsBootstrapData {
+  salesInvoices: InvoiceForReturnDto[];
+  purchaseInvoices: InvoiceForReturnDto[];
+  suppliers: SupplierDto[];
+  recentReturns: ReturnRecordDto[];
+}
+
+export interface BackupProfileDto {
+  id: number;
+  name: string;
+  dbType: "postgresql" | "sqlite" | "mysql" | string;
+  host: string | null;
+  port: number | null;
+  databaseName: string | null;
+  username: string | null;
+  sqliteFilePath: string | null;
+  backupDir: string;
+  isDefault: boolean;
+  lastBackupAt: string | null;
+  lastStatus: string | null;
+}
+
+export interface SaveBackupProfileRequest {
+  id?: number | null;
+  name: string;
+  dbType: "postgresql" | "sqlite" | "mysql";
+  host?: string | null;
+  port?: number | null;
+  databaseName?: string | null;
+  username?: string | null;
+  password?: string | null;
+  sqliteFilePath?: string | null;
+  backupDir: string;
+  isDefault: boolean;
+}
+
+export interface BackupLogDto {
+  id: number;
+  filePath: string;
+  fileSizeBytes: number;
+  status: string;
+  engine: string;
+  message: string | null;
+  createdAt: string;
 }
 
 export interface RunAiEngineRequest {

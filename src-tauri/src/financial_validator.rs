@@ -7,7 +7,9 @@ pub const ACCOUNT_CASH_BOX: &str = "1010";
 pub const ACCOUNT_BANK: &str = "1020";
 pub const ACCOUNT_RECEIVABLES: &str = "1100";
 pub const ACCOUNT_INVENTORY: &str = "1200";
+pub const ACCOUNT_SUPPLIERS: &str = "2010";
 pub const ACCOUNT_SALES_REVENUE: &str = "4010";
+pub const ACCOUNT_SALES_RETURNS: &str = "4020";
 pub const ACCOUNT_COGS: &str = "5010";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,4 +326,116 @@ pub fn compute_shift_cash_metrics(
         expected_cash,
         cash_variance,
     }
+}
+
+/// التحقق من أن كمية المرتجع موجبة ولا تتجاوز الكمية المتاحة للإرجاع
+pub fn validate_return_quantity(
+    requested_qty: Decimal,
+    already_returned_qty: Decimal,
+    original_qty: Decimal,
+    product_name: &str,
+) -> Result<Decimal, String> {
+    if requested_qty <= dec!(0) {
+        return Err(format!(
+            "كمية المرتجع للصنف '{}' يجب أن تكون أكبر من الصفر.",
+            product_name
+        ));
+    }
+    let available = (original_qty - already_returned_qty).round_dp(3);
+    if requested_qty.round_dp(3) > available {
+        return Err(format!(
+            "كمية المرتجع المطلوبة للصنف '{}' ({}) تتجاوز الكمية المتاحة للإرجاع ({}).",
+            product_name,
+            requested_qty.round_dp(3),
+            available.max(dec!(0))
+        ));
+    }
+    Ok(requested_qty.round_dp(3))
+}
+
+/// بناء سطور القيد المزدوج لمرتجع المبيعات
+pub fn build_sales_return_journal_lines(
+    return_number: &str,
+    refund_method: &str,
+    total_amount: Decimal,
+    total_cost: Decimal,
+) -> Result<Vec<JournalLineSpec>, String> {
+    let amt = total_amount.round_dp(2);
+    if amt <= dec!(0) {
+        return Err("إجمالي مرتجع المبيعات يجب أن يكون أكبر من الصفر.".to_string());
+    }
+
+    let credit_account = match refund_method {
+        "cash" => ACCOUNT_CASH_BOX,
+        "bank_transfer" => ACCOUNT_BANK,
+        "credit_offset" => ACCOUNT_RECEIVABLES,
+        other => return Err(format!("طريقة تسوية مرتجع غير صالحة: '{}'", other)),
+    };
+
+    let mut lines = vec![
+        JournalLineSpec {
+            account_code: ACCOUNT_SALES_RETURNS.to_string(),
+            debit: amt,
+            credit: dec!(0),
+            description: Some(format!("مردودات مبيعات {}", return_number)),
+        },
+        JournalLineSpec {
+            account_code: credit_account.to_string(),
+            debit: dec!(0),
+            credit: amt,
+            description: Some(format!("تسوية مرتجع مبيعات {}", return_number)),
+        },
+    ];
+
+    if total_cost > dec!(0) {
+        let cost = total_cost.round_dp(2);
+        lines.push(JournalLineSpec {
+            account_code: ACCOUNT_INVENTORY.to_string(),
+            debit: cost,
+            credit: dec!(0),
+            description: Some(format!("إعادة مخزون مرتجع مبيعات {}", return_number)),
+        });
+        lines.push(JournalLineSpec {
+            account_code: ACCOUNT_COGS.to_string(),
+            debit: dec!(0),
+            credit: cost,
+            description: Some(format!("عكس تكلفة بضاعة مرتجعة {}", return_number)),
+        });
+    }
+
+    Ok(lines)
+}
+
+/// بناء سطور القيد المزدوج لمرتجع المشتريات
+pub fn build_purchase_return_journal_lines(
+    return_number: &str,
+    settlement_method: &str,
+    total_amount: Decimal,
+) -> Result<Vec<JournalLineSpec>, String> {
+    let amt = total_amount.round_dp(2);
+    if amt <= dec!(0) {
+        return Err("إجمالي مرتجع المشتريات يجب أن يكون أكبر من الصفر.".to_string());
+    }
+
+    let debit_account = match settlement_method {
+        "cash" => ACCOUNT_CASH_BOX,
+        "bank_transfer" => ACCOUNT_BANK,
+        "supplier_offset" => ACCOUNT_SUPPLIERS,
+        other => return Err(format!("طريقة تسوية مرتجع شراء غير صالحة: '{}'", other)),
+    };
+
+    Ok(vec![
+        JournalLineSpec {
+            account_code: debit_account.to_string(),
+            debit: amt,
+            credit: dec!(0),
+            description: Some(format!("تسوية مرتجع مشتريات {}", return_number)),
+        },
+        JournalLineSpec {
+            account_code: ACCOUNT_INVENTORY.to_string(),
+            debit: dec!(0),
+            credit: amt,
+            description: Some(format!("خصم مخزون مرتجع مشتريات {}", return_number)),
+        },
+    ])
 }

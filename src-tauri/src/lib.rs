@@ -14,11 +14,20 @@ use commands::backup::{
     restore_database_backup_safe, RestoreBackupRequest, RestoreBackupResult,
 };
 use commands::backup_and_ai::{
-    invoke_python_ai_engine, run_database_backup, AiEngineResult, BackupResult,
+    delete_backup_profile_db, get_backup_logs_db, invoke_python_ai_engine,
+    list_backup_profiles_db, run_database_backup, run_profile_backup_db, save_backup_profile_db,
+    AiEngineResult, BackupLogDto, BackupProfileDto, BackupResult, SaveBackupProfileRequest,
 };
-use commands::daily_closing::{calculate_daily_closing_db, DailyClosingSummary};
+use commands::daily_closing::{
+    calculate_daily_closing_db, get_daily_closing_history_db, DailyClosingSummary,
+};
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
 use commands::printer::print_raw_receipt_linux_impl;
+use commands::returns::{
+    create_purchase_return_db, create_sales_return_db, get_returns_bootstrap_data_db,
+    CreatePurchaseReturnRequest, CreatePurchaseReturnResult, CreateSalesReturnRequest,
+    CreateSalesReturnResult, ReturnsBootstrapData,
+};
 use validations::{
     calculate_daily_closing_variances_from_request, DailyClosingVariances,
     DailyClosingVariancesRequest,
@@ -174,6 +183,57 @@ pub async fn print_raw_receipt_linux(
         .map_err(|e| format!("خطأ في خيط الطباعة الصامتة: {}", e))?
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_daily_closing_history() -> Result<Vec<DailyClosingSummary>, String> {
+    get_daily_closing_history_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_sales_return(
+    request: CreateSalesReturnRequest,
+) -> Result<CreateSalesReturnResult, String> {
+    create_sales_return_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_purchase_return(
+    request: CreatePurchaseReturnRequest,
+) -> Result<CreatePurchaseReturnResult, String> {
+    create_purchase_return_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_returns_bootstrap_data() -> Result<ReturnsBootstrapData, String> {
+    get_returns_bootstrap_data_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn list_backup_profiles() -> Result<Vec<BackupProfileDto>, String> {
+    list_backup_profiles_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn save_backup_profile(
+    request: SaveBackupProfileRequest,
+) -> Result<BackupProfileDto, String> {
+    save_backup_profile_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn delete_backup_profile(profile_id: i32) -> Result<(), String> {
+    delete_backup_profile_db(profile_id).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn run_profile_backup(profile_id: i32) -> Result<BackupResult, String> {
+    run_profile_backup_db(profile_id).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_backup_logs() -> Result<Vec<BackupLogDto>, String> {
+    get_backup_logs_db().await
+}
+
 } // mod tauri_commands
 
 #[cfg(feature = "desktop")]
@@ -215,6 +275,7 @@ pub fn run() {
             tauri_commands::calculate_daily_closing_variances,
             tauri_commands::calculate_daily_closing,
             tauri_commands::close_daily_shift,
+            tauri_commands::get_daily_closing_history,
             tauri_commands::create_database_backup,
             tauri_commands::restore_database_backup,
             tauri_commands::run_ai_engine,
@@ -228,6 +289,14 @@ pub fn run() {
             tauri_commands::print_raw_receipt_linux,
             tauri_commands::hash_password,
             tauri_commands::verify_password,
+            tauri_commands::create_sales_return,
+            tauri_commands::create_purchase_return,
+            tauri_commands::get_returns_bootstrap_data,
+            tauri_commands::list_backup_profiles,
+            tauri_commands::save_backup_profile,
+            tauri_commands::delete_backup_profile,
+            tauri_commands::run_profile_backup,
+            tauri_commands::get_backup_logs,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])
@@ -439,5 +508,33 @@ mod tests {
             },
         ];
         assert!(validate_double_entry(&unbalanced).is_err());
+    }
+
+    #[test]
+    fn test_sales_and_purchase_returns_validation_and_double_entry() {
+        use super::financial_validator::{
+            build_purchase_return_journal_lines, build_sales_return_journal_lines,
+            validate_double_entry, validate_return_quantity,
+        };
+
+        // 1. منع إرجاع كمية تتجاوز المتاح
+        assert!(validate_return_quantity(dec!(2), dec!(1), dec!(3), "زيت 5W-30").is_ok());
+        assert!(validate_return_quantity(dec!(3), dec!(1), dec!(3), "زيت 5W-30").is_err());
+        assert!(validate_return_quantity(dec!(0), dec!(0), dec!(3), "زيت 5W-30").is_err());
+
+        // 2. قيد مرتجع مبيعات (كاش + إعادة مخزون)
+        let sret_lines =
+            build_sales_return_journal_lines("SRET-1", "cash", dec!(700.00), dec!(500.00)).unwrap();
+        let (sd, sc) = validate_double_entry(&sret_lines).unwrap();
+        assert_eq!(sd, dec!(1200.00));
+        assert_eq!(sc, dec!(1200.00));
+
+        // 3. قيد مرتجع مشتريات (تخفيض حساب المورد)
+        let pret_lines =
+            build_purchase_return_journal_lines("PRET-1", "supplier_offset", dec!(1500.00))
+                .unwrap();
+        let (pd, pc) = validate_double_entry(&pret_lines).unwrap();
+        assert_eq!(pd, dec!(1500.00));
+        assert_eq!(pc, dec!(1500.00));
     }
 }

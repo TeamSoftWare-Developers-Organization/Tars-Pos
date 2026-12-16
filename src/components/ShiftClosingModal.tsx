@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Landmark,
   Lock,
+  Printer,
   X,
 } from "lucide-react";
 import type { DailyClosingSummary } from "../tauri-types";
@@ -12,6 +13,7 @@ import {
   calculateDailyClosing,
   closeDailyShift,
 } from "../services/tauriApi";
+import { DailyClosingPrintReport } from "./DailyClosingPrintReport";
 
 interface ShiftClosingModalProps {
   shiftId: number;
@@ -31,6 +33,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
   const [notes, setNotes] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [paperFormat, setPaperFormat] = useState<"a4" | "thermal">("a4");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -148,6 +151,14 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                       </span>
                       <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                         {summary.cashReceiptsInflow} ج.م
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">
+                        - مرتجعات مبيعات كاش:
+                      </span>
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">
+                        {summary.salesReturnsCash} ج.م
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -282,30 +293,60 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Hidden/Print-Ready Daily Closing Report */}
+              <div className="hidden print:block">
+                <DailyClosingPrintReport
+                  summary={summary}
+                  liveActualCash={actualCash}
+                  paperFormat={paperFormat}
+                />
+              </div>
             </div>
           ) : null}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 border-t border-slate-200 px-6 py-4 dark:border-slate-700">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            إلغاء
-          </button>
-          <button
-            type="button"
-            disabled={loading || submitting || !hasActualInput}
-            onClick={handleConfirmClose}
-            className="flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <CheckCircle2 className="h-5 w-5" />
-            <span>
-              {submitting ? "جاري الإغلاق..." : "اعتماد وإغلاق الوردية"}
-            </span>
-          </button>
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-6 py-4 dark:border-slate-700">
+          <div className="flex items-center gap-2">
+            <select
+              value={paperFormat}
+              onChange={(e) => setPaperFormat(e.target.value as "a4" | "thermal")}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <option value="a4">طباعة A4</option>
+              <option value="thermal">طباعة حرارية 80mm</option>
+            </select>
+            <button
+              type="button"
+              disabled={!summary}
+              onClick={() => window.print()}
+              className="flex items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+            >
+              <Printer className="h-4 w-4" />
+              <span>طباعة تقرير الوردية</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              disabled={loading || submitting || !hasActualInput}
+              onClick={handleConfirmClose}
+              className="flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-5 w-5" />
+              <span>
+                {submitting ? "جاري الإغلاق..." : "اعتماد وإغلاق الوردية"}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

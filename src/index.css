@@ -8,3 +8,26 @@
     font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #daily-closing-print-area,
+  #daily-closing-print-area * {
+    visibility: visible !important;
+  }
+  #daily-closing-print-area {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 16px !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

@@ -5,19 +5,28 @@ import {
   Calculator,
   CheckCircle2,
   ClipboardCheck,
+  Database,
   DatabaseBackup,
   FilePlus2,
+  History,
   Lock,
   LogOut,
   Moon,
+  Printer,
   Receipt,
+  RotateCcw,
   Settings,
   Shield,
   ShoppingBag,
   Sun,
   Wifi,
 } from "lucide-react";
-import type { BackupResult, PosBootstrapData } from "./tauri-types";
+import type {
+  BackupResult,
+  DailyClosingSummary,
+  PosBootstrapData,
+} from "./tauri-types";
+import { getDailyClosingHistory } from "./services/tauriApi";
 import {
   DEFAULT_SYSTEM_SETTINGS,
   type TarsSystemSettings,
@@ -29,6 +38,9 @@ import {
 } from "./services/auth.service";
 import { PosScreen } from "./components/PosScreen";
 import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
+import { ReturnsScreen } from "./components/ReturnsScreen";
+import { BackupManagerScreen } from "./components/BackupManagerScreen";
+import { DailyClosingPrintReport } from "./components/DailyClosingPrintReport";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
@@ -42,12 +54,15 @@ import {
 export type AppSectionId =
   | "pos"
   | "debts"
+  | "returns"
   | "inventory"
   | "purchases"
   | "periodic_audit"
   | "daily_closing"
+  | "closing_reports"
   | "ai_insights"
   | "backup_restore"
+  | "backup_profiles"
   | "settings"
   | "users";
 
@@ -69,12 +84,15 @@ const NAV_ITEMS: {
 }[] = [
   { id: "pos", label: "نقطة البيع (POS)", permission: "pos.sell", icon: ShoppingBag },
   { id: "debts", label: "الديون وسندات القبض", permission: "treasury.manage", icon: Receipt },
+  { id: "returns", label: "مرتجعات البيع والشراء", permission: "pos.sell", icon: RotateCcw },
   { id: "inventory", label: "المخزون وقطع الغيار", permission: "inventory.view", icon: Boxes },
   { id: "purchases", label: "فواتير المشتريات", permission: "inventory.view", icon: FilePlus2 },
   { id: "periodic_audit", label: "الجرد الدوري والفروقات", permission: "inventory.view", icon: ClipboardCheck },
   { id: "daily_closing", label: "إغلاق اليومية", permission: "closing.manage", icon: Calculator },
+  { id: "closing_reports", label: "تقارير وطباعة الإغلاق", permission: "closing.manage", icon: History },
   { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", permission: "ai.view", icon: BrainCircuit },
   { id: "backup_restore", label: "النسخ الاحتياطي والاستعادة", permission: "backup.manage", icon: DatabaseBackup },
+  { id: "backup_profiles", label: "قواعد بيانات النسخ الاحتياطي", permission: "backup.manage", icon: Database },
   { id: "settings", label: "إعدادات النظام", permission: "settings.manage", icon: Settings },
   { id: "users", label: "المستخدمون والصلاحيات", permission: "users.manage", icon: Shield },
 ];
@@ -95,6 +113,22 @@ export function AppShell({
   const [liveSettings, setLiveSettings] = useState<TarsSystemSettings>(
     DEFAULT_SYSTEM_SETTINGS
   );
+  const [closingHistory, setClosingHistory] = useState<DailyClosingSummary[]>([]);
+  const [selectedPrintShift, setSelectedPrintShift] =
+    useState<DailyClosingSummary | null>(null);
+
+  useEffect(() => {
+    if (activeSection === "closing_reports") {
+      getDailyClosingHistory()
+        .then((history) => {
+          setClosingHistory(history);
+          if (history.length > 0 && !selectedPrintShift) {
+            setSelectedPrintShift(history[0]);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [activeSection, selectedPrintShift]);
 
   // عودة آمنة إلى أول شاشة مسموحة إذا تغيّرت الصلاحيات أو لم يملك المستخدم صلاحية الشاشة الحالية
   useEffect(() => {
@@ -300,6 +334,14 @@ export function AppShell({
               customers={data.customers}
               onRefreshData={onRefreshData}
             />
+          ) : activeSection === "returns" ? (
+            <ReturnsScreen
+              openShift={data.openShift}
+              products={data.products}
+              customers={data.customers}
+              defaultWarehouseId={data.defaultWarehouseId}
+              onRefreshData={onRefreshData}
+            />
           ) : activeSection === "inventory" ||
             activeSection === "purchases" ||
             activeSection === "periodic_audit" ? (
@@ -309,10 +351,60 @@ export function AppShell({
             />
           ) : activeSection === "daily_closing" ? (
             <DailyClosingPage onClosingCompleted={onRefreshData} />
+          ) : activeSection === "closing_reports" ? (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="no-print space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:col-span-5">
+                <h2 className="border-b border-slate-200 pb-3 text-base font-bold dark:border-slate-800">
+                  سجل الإغلاقات اليومية
+                </h2>
+                {closingHistory.map((item) => (
+                  <button
+                    key={item.dailyClosingId}
+                    type="button"
+                    onClick={() => setSelectedPrintShift(item)}
+                    className={`flex w-full items-center justify-between rounded-xl border p-3.5 text-right transition ${
+                      selectedPrintShift?.dailyClosingId === item.dailyClosingId
+                        ? "border-amber-500 bg-amber-50 dark:bg-amber-950/30"
+                        : "border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60"
+                    }`}
+                  >
+                    <div>
+                      <p className="font-bold">وردية #{item.dailyClosingId}</p>
+                      <p className="text-xs text-slate-500">
+                        {item.status === "closed" ? "مغلقة" : "مفتوحة"} • المتوقع:{" "}
+                        {item.expectedCashInDrawer} ج.م
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold text-amber-600">
+                      معاينة وطباعة
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="space-y-3 lg:col-span-7">
+                {selectedPrintShift && (
+                  <>
+                    <div className="no-print flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-bold text-white shadow hover:bg-sky-700"
+                      >
+                        <Printer className="h-4 w-4" />
+                        <span>طباعة التقرير</span>
+                      </button>
+                    </div>
+                    <DailyClosingPrintReport summary={selectedPrintShift} />
+                  </>
+                )}
+              </div>
+            </div>
           ) : activeSection === "ai_insights" ? (
             <AiInsightsPage />
           ) : activeSection === "backup_restore" ? (
             <BackupRestorePage onRestoreSuccess={onRefreshData} />
+          ) : activeSection === "backup_profiles" ? (
+            <BackupManagerScreen />
           ) : activeSection === "settings" ? (
             <SystemSettingsPage
               initialSettings={liveSettings}

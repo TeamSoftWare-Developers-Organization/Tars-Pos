@@ -163,6 +163,7 @@ export const dailyClosings = pgTable("daily_closings", {
   totalCardPayments: numeric("total_card_payments", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalCashReceipts: numeric("total_cash_receipts", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalBankReceipts: numeric("total_bank_receipts", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  totalSalesReturns: numeric("total_sales_returns", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalSales: numeric("total_sales", { precision: 14, scale: 2 }).default("0.00").notNull(),
   totalExpenses: numeric("total_expenses", { precision: 14, scale: 2 }).default("0.00").notNull(),
   notes: text("notes"),
@@ -358,6 +359,88 @@ export const purchaseInvoiceItems = pgTable("purchase_invoice_items", {
   id: serial("id").primaryKey(),
   purchaseInvoiceId: integer("purchase_invoice_id")
     .references(() => purchaseInvoices.id, { onDelete: "cascade" })
+    .notNull(),
+  productId: integer("product_id")
+    .references(() => products.id, { onDelete: "restrict" })
+    .notNull(),
+  quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 2 }).notNull(),
+  lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
+});
+
+// ==========================================
+// 6.05 مرتجعات المبيعات والمشتريات
+// ==========================================
+
+export const salesReturns = pgTable(
+  "sales_returns",
+  {
+    id: serial("id").primaryKey(),
+    returnNumber: varchar("return_number", { length: 50 }).notNull().unique(),
+    originalInvoiceId: integer("original_invoice_id").references(() => salesInvoices.id, {
+      onDelete: "set null",
+    }),
+    customerId: integer("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "restrict" })
+      .notNull(),
+    dailyClosingId: integer("daily_closing_id")
+      .references(() => dailyClosings.id, { onDelete: "restrict" })
+      .notNull(),
+    refundMethod: varchar("refund_method", { length: 30 }).notNull(), // cash | bank_transfer | credit_offset
+    totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    notes: text("notes"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_sales_returns_shift").on(table.dailyClosingId),
+    index("idx_sales_returns_invoice").on(table.originalInvoiceId),
+  ]
+);
+
+export const salesReturnItems = pgTable("sales_return_items", {
+  id: serial("id").primaryKey(),
+  salesReturnId: integer("sales_return_id")
+    .references(() => salesReturns.id, { onDelete: "cascade" })
+    .notNull(),
+  productId: integer("product_id")
+    .references(() => products.id, { onDelete: "restrict" })
+    .notNull(),
+  quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 12, scale: 2 }).notNull(),
+  unitPrice: numeric("unit_price", { precision: 12, scale: 2 }).notNull(),
+  lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
+});
+
+export const purchaseReturns = pgTable(
+  "purchase_returns",
+  {
+    id: serial("id").primaryKey(),
+    returnNumber: varchar("return_number", { length: 50 }).notNull().unique(),
+    originalPurchaseId: integer("original_purchase_id").references(
+      () => purchaseInvoices.id,
+      { onDelete: "set null" }
+    ),
+    supplierId: integer("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "restrict" })
+      .notNull(),
+    settlementMethod: varchar("settlement_method", { length: 30 }).notNull(), // cash | bank_transfer | supplier_offset
+    totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    notes: text("notes"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_purchase_returns_invoice").on(table.originalPurchaseId)]
+);
+
+export const purchaseReturnItems = pgTable("purchase_return_items", {
+  id: serial("id").primaryKey(),
+  purchaseReturnId: integer("purchase_return_id")
+    .references(() => purchaseReturns.id, { onDelete: "cascade" })
     .notNull(),
   productId: integer("product_id")
     .references(() => products.id, { onDelete: "restrict" })
@@ -609,6 +692,24 @@ export const backupLogs = pgTable("backup_logs", {
   engine: varchar("engine", { length: 30 }).default("pg_dump").notNull(),
   message: text("message"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const backupProfiles = pgTable("backup_profiles", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 120 }).notNull().unique(),
+  dbType: varchar("db_type", { length: 30 }).notNull(), // postgresql | sqlite | mysql
+  host: varchar("host", { length: 150 }),
+  port: integer("port"),
+  databaseName: varchar("database_name", { length: 150 }),
+  username: varchar("username", { length: 120 }),
+  password: text("password"),
+  sqliteFilePath: text("sqlite_file_path"),
+  backupDir: text("backup_dir").default("./backups").notNull(),
+  isDefault: boolean("is_default").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  lastBackupAt: timestamp("last_backup_at", { withTimezone: true }),
+  lastStatus: varchar("last_status", { length: 30 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const aiInsightsPredictions = pgTable("ai_insights_predictions", {

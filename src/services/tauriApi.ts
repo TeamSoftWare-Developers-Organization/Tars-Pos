@@ -1,14 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BackupLogDto,
+  BackupProfileDto,
+  BackupResult,
   CreateCustomerReceiptRequest,
   CreateCustomerReceiptResult,
+  CreatePurchaseReturnRequest,
+  CreatePurchaseReturnResult,
   CreateSalesInvoiceRequest,
   CreateSalesInvoiceResult,
+  CreateSalesReturnRequest,
+  CreateSalesReturnResult,
   CustomerDebtDto,
   CustomerStatementEntryDto,
   DailyClosingSummary,
   OpenShiftDto,
   PosBootstrapData,
+  ReturnsBootstrapData,
+  SaveBackupProfileRequest,
 } from "../tauri-types";
 
 const isTauriRuntime = () =>
@@ -311,6 +320,8 @@ export async function calculateDailyClosing(
     cashSalesInflow: mockCashSales.toFixed(2),
     cashReceiptsInflow: mockCashReceipts.toFixed(2),
     cashExpensesOutflow: "0.00",
+    salesReturnsCash: "0.00",
+    salesReturnsBank: "0.00",
     expectedCashInDrawer: expected.toFixed(2),
     actualCashCounted: actual !== null ? actual.toFixed(2) : null,
     cashDifference: diff !== null ? diff.toFixed(2) : null,
@@ -320,6 +331,8 @@ export async function calculateDailyClosing(
     totalNonCash: bankTotal.toFixed(2),
     totalRevenueAllChannels: (mockCashSales + mockBankSales).toFixed(2),
     status: mockShift?.status ?? "closed",
+    openedAt: mockShift?.openedAt ?? null,
+    closedAt: mockShift?.status === "closed" ? new Date().toISOString() : null,
   };
 }
 
@@ -340,5 +353,193 @@ export async function closeDailyShift(
   if (mockShift) {
     mockShift = { ...mockShift, status: "closed" };
   }
-  return { ...summary, status: "closed" };
+  return { ...summary, status: "closed", closedAt: new Date().toISOString() };
+}
+
+export async function getDailyClosingHistory(): Promise<DailyClosingSummary[]> {
+  if (isTauriRuntime()) {
+    return invoke<DailyClosingSummary[]>("get_daily_closing_history");
+  }
+  return [await calculateDailyClosing(mockShift?.id ?? 1)];
+}
+
+let mockReturns: ReturnsBootstrapData["recentReturns"] = [];
+let mockBackupProfiles: BackupProfileDto[] = [
+  {
+    id: 1,
+    name: "قاعدة بيانات النظام الرئيسية (PostgreSQL)",
+    dbType: "postgresql",
+    host: "localhost",
+    port: 5432,
+    databaseName: "tars_pos_db",
+    username: "postgres",
+    sqliteFilePath: null,
+    backupDir: "./backups",
+    isDefault: true,
+    lastBackupAt: null,
+    lastStatus: null,
+  },
+];
+let mockBackupLogs: BackupLogDto[] = [];
+
+export async function getReturnsBootstrapData(): Promise<ReturnsBootstrapData> {
+  if (isTauriRuntime()) {
+    return invoke<ReturnsBootstrapData>("get_returns_bootstrap_data");
+  }
+  return {
+    salesInvoices: [],
+    purchaseInvoices: [],
+    suppliers: [
+      { id: 1, name: "شركة النصر لقطع الغيار والزيوت", currentBalance: "12000.00" },
+    ],
+    recentReturns: [...mockReturns],
+  };
+}
+
+export async function createSalesReturn(
+  request: CreateSalesReturnRequest
+): Promise<CreateSalesReturnResult> {
+  if (isTauriRuntime()) {
+    return invoke<CreateSalesReturnResult>("create_sales_return", { request });
+  }
+  if (!mockShift || mockShift.status !== "open") {
+    throw new Error("لا توجد وردية مفتوحة حالياً.");
+  }
+  const total = request.items.reduce(
+    (sum, i) => sum + Number(i.quantity) * Number(i.unitPrice),
+    0
+  );
+  const returnNumber = `SRET-${Date.now()}`;
+  mockReturns = [
+    {
+      id: Date.now(),
+      returnNumber,
+      returnType: "sales",
+      partyName: "عميل",
+      method: request.refundMethod,
+      totalAmount: total.toFixed(2),
+      createdAt: new Date().toISOString(),
+      notes: request.notes ?? null,
+    },
+    ...mockReturns,
+  ];
+  return {
+    returnId: Date.now(),
+    returnNumber,
+    dailyClosingId: mockShift.id,
+    journalEntryId: Date.now(),
+    totalAmount: total.toFixed(2),
+    refundMethod: request.refundMethod,
+  };
+}
+
+export async function createPurchaseReturn(
+  request: CreatePurchaseReturnRequest
+): Promise<CreatePurchaseReturnResult> {
+  if (isTauriRuntime()) {
+    return invoke<CreatePurchaseReturnResult>("create_purchase_return", { request });
+  }
+  const total = request.items.reduce(
+    (sum, i) => sum + Number(i.quantity) * Number(i.unitPrice),
+    0
+  );
+  const returnNumber = `PRET-${Date.now()}`;
+  mockReturns = [
+    {
+      id: Date.now(),
+      returnNumber,
+      returnType: "purchase",
+      partyName: "مورد",
+      method: request.settlementMethod,
+      totalAmount: total.toFixed(2),
+      createdAt: new Date().toISOString(),
+      notes: request.notes ?? null,
+    },
+    ...mockReturns,
+  ];
+  return {
+    returnId: Date.now(),
+    returnNumber,
+    journalEntryId: Date.now(),
+    totalAmount: total.toFixed(2),
+    settlementMethod: request.settlementMethod,
+  };
+}
+
+export async function listBackupProfiles(): Promise<BackupProfileDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<BackupProfileDto[]>("list_backup_profiles");
+  }
+  return [...mockBackupProfiles];
+}
+
+export async function saveBackupProfile(
+  request: SaveBackupProfileRequest
+): Promise<BackupProfileDto> {
+  if (isTauriRuntime()) {
+    return invoke<BackupProfileDto>("save_backup_profile", { request });
+  }
+  const profile: BackupProfileDto = {
+    id: request.id ?? Date.now(),
+    name: request.name,
+    dbType: request.dbType,
+    host: request.host ?? null,
+    port: request.port ?? null,
+    databaseName: request.databaseName ?? null,
+    username: request.username ?? null,
+    sqliteFilePath: request.sqliteFilePath ?? null,
+    backupDir: request.backupDir || "./backups",
+    isDefault: request.isDefault,
+    lastBackupAt: null,
+    lastStatus: null,
+  };
+  if (request.id) {
+    mockBackupProfiles = mockBackupProfiles.map((p) =>
+      p.id === request.id ? profile : p
+    );
+  } else {
+    mockBackupProfiles = [...mockBackupProfiles, profile];
+  }
+  return profile;
+}
+
+export async function deleteBackupProfile(profileId: number): Promise<void> {
+  if (isTauriRuntime()) {
+    return invoke<void>("delete_backup_profile", { profileId });
+  }
+  mockBackupProfiles = mockBackupProfiles.filter((p) => p.id !== profileId);
+}
+
+export async function runProfileBackup(profileId: number): Promise<BackupResult> {
+  if (isTauriRuntime()) {
+    return invoke<BackupResult>("run_profile_backup", { profileId });
+  }
+  const now = new Date().toISOString();
+  const res: BackupResult = {
+    success: true,
+    filePath: `./backups/backup_${profileId}_${Date.now()}.sql`,
+    fileSizeBytes: 24576,
+    createdAt: now,
+    message: "تم إنشاء النسخة الاحتياطية بنجاح (محاكاة المتصفح).",
+  };
+  mockBackupLogs = [
+    {
+      id: Date.now(),
+      filePath: res.filePath,
+      fileSizeBytes: res.fileSizeBytes,
+      status: "success",
+      engine: "pg_dump",
+      message: res.message,
+      createdAt: now,
+    },
+    ...mockBackupLogs,
+  ];
+  return res;
+}
+
+export async function getBackupLogs(): Promise<BackupLogDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<BackupLogDto[]>("get_backup_logs");
+  }
+  return [...mockBackupLogs];
 }

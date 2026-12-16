@@ -13,6 +13,8 @@ pub struct DailyClosingSummary {
     pub cash_sales_inflow: String,
     pub cash_receipts_inflow: String,
     pub cash_expenses_outflow: String,
+    pub sales_returns_cash: String,
+    pub sales_returns_bank: String,
     /// الرصيد المتوقع فعلياً داخل درج الكاش فقط (دون التحويلات أو البطاقات)
     pub expected_cash_in_drawer: String,
     pub actual_cash_counted: Option<String>,
@@ -25,6 +27,8 @@ pub struct DailyClosingSummary {
     pub total_non_cash: String,
     pub total_revenue_all_channels: String,
     pub status: String,
+    pub opened_at: Option<String>,
+    pub closed_at: Option<String>,
 }
 
 /// دالة حساب معادلة إغلاق اليومية وفصل الكاش عن التحويل والبطاقات بدقة عشرية
@@ -57,6 +61,8 @@ pub fn compute_closing_math(
         cash_sales_inflow: cash_sales.round_dp(2).to_string(),
         cash_receipts_inflow: cash_receipts.round_dp(2).to_string(),
         cash_expenses_outflow: cash_outflow.round_dp(2).to_string(),
+        sales_returns_cash: "0.00".to_string(),
+        sales_returns_bank: "0.00".to_string(),
         expected_cash_in_drawer: metrics.expected_cash.to_string(),
         actual_cash_counted: actual_cash_counted.map(|c| c.round_dp(2).to_string()),
         cash_difference: metrics.cash_variance.map(|d| d.to_string()),
@@ -66,6 +72,8 @@ pub fn compute_closing_math(
         total_non_cash: total_non_cash.to_string(),
         total_revenue_all_channels: total_revenue.to_string(),
         status: status.to_string(),
+        opened_at: None,
+        closed_at: None,
     }
 }
 
@@ -83,7 +91,7 @@ pub async fn calculate_daily_closing_db(
     // 1. جلب بيانات الوردية المفتوحة
     let shift_row = client
         .query_opt(
-            "SELECT opening_cash_balance::text, status::text FROM daily_closings WHERE id = $1",
+            "SELECT opening_cash_balance::text, status::text, opened_at::text, closed_at::text FROM daily_closings WHERE id = $1",
             &[&daily_closing_id],
         )
         .await
@@ -92,6 +100,8 @@ pub async fn calculate_daily_closing_db(
 
     let opening_str: String = shift_row.get(0);
     let current_status: String = shift_row.get(1);
+    let opened_at: Option<String> = shift_row.get(2);
+    let closed_at: Option<String> = shift_row.get(3);
     let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
 
     // 2. حساب مقبوضات الوردية (فواتير المبيعات + سندات القبض) مفصولة حسب طريقة الدفع
@@ -154,7 +164,31 @@ pub async fn calculate_daily_closing_db(
         }
     }
 
-    // 3. حساب المصروفات/المسحوبات النقدية من خزينة الكاش فقط خلال هذه الوردية
+    // 2.2 حساب أثر مرتجعات المبيعات مفصولة (كاش vs تحويل بنكي)
+    let return_rows = client
+        .query(
+            "SELECT refund_method, COALESCE(SUM(total_amount), 0)::text
+             FROM sales_returns
+             WHERE daily_closing_id = $1
+             GROUP BY refund_method",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("خطأ في تجميع مرتجعات المبيعات: {}", e))?;
+
+    let mut sales_returns_cash = dec!(0);
+    let mut sales_returns_bank = dec!(0);
+    for row in return_rows {
+        let method: String = row.get(0);
+        let amt = Decimal::from_str(&row.get::<_, String>(1)).unwrap_or(dec!(0));
+        match method.as_str() {
+            "cash" => sales_returns_cash += amt,
+            "bank_transfer" => sales_returns_bank += amt,
+            _ => {}
+        }
+    }
+
+    // 3. حساب المصروفات/المسحوبات النقدية من خزينة الكاش فقط خلال هذه الوردية (دون تكرار المرتجعات)
     let expense_row = client
         .query_one(
             "SELECT COALESCE(SUM(tt.amount), 0)::text
@@ -162,6 +196,7 @@ pub async fn calculate_daily_closing_db(
              JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
              WHERE tt.daily_closing_id = $1
                AND tt.tx_type = 'outflow'
+               AND tt.category != 'sales_return'
                AND ta.type = 'cash_box'",
             &[&daily_closing_id],
         )
@@ -169,7 +204,8 @@ pub async fn calculate_daily_closing_db(
         .map_err(|e| format!("خطأ في حساب المصروفات النقدية: {}", e))?;
 
     let cash_outflow_str: String = expense_row.get(0);
-    let cash_outflow = Decimal::from_str(&cash_outflow_str).unwrap_or(dec!(0));
+    let pure_cash_expenses = Decimal::from_str(&cash_outflow_str).unwrap_or(dec!(0));
+    let total_cash_outflow = (pure_cash_expenses + sales_returns_cash).round_dp(2);
 
     let counted_dec = match actual_cash_counted {
         Some(ref s) if !s.trim().is_empty() => Some(
@@ -185,18 +221,23 @@ pub async fn calculate_daily_closing_db(
         &current_status
     };
 
-    let summary = compute_closing_math(
+    let mut summary = compute_closing_math(
         daily_closing_id,
         opening_cash,
         cash_inflow,
         cash_receipts,
-        cash_outflow,
+        total_cash_outflow,
         bank_transfer_total,
         bank_receipts,
         card_payments_total,
         counted_dec,
         final_status,
     );
+    summary.cash_expenses_outflow = pure_cash_expenses.round_dp(2).to_string();
+    summary.sales_returns_cash = sales_returns_cash.round_dp(2).to_string();
+    summary.sales_returns_bank = sales_returns_bank.round_dp(2).to_string();
+    summary.opened_at = opened_at;
+    summary.closed_at = closed_at;
 
     // 4. حفظ وتقفيل اليومية في قاعدة البيانات إذا طُلب الإغلاق الرسمي
     if persist_close {
@@ -212,9 +253,10 @@ pub async fn calculate_daily_closing_db(
         let total_sales_dec =
             Decimal::from_str(&summary.total_revenue_all_channels).unwrap_or(dec!(0));
         let total_bank_all = (bank_transfer_total + bank_receipts).round_dp(2);
+        let total_returns_all = (sales_returns_cash + sales_returns_bank).round_dp(2);
 
-        client
-            .execute(
+        let closed_row = client
+            .query_one(
                 "UPDATE daily_closings
                  SET status = 'closed',
                      closed_by_user_id = $2,
@@ -225,11 +267,13 @@ pub async fn calculate_daily_closing_db(
                      total_card_payments = $7,
                      total_cash_receipts = $8,
                      total_bank_receipts = $9,
-                     total_sales = $10,
-                     total_expenses = $11,
-                     notes = COALESCE($12, notes),
+                     total_sales_returns = $10,
+                     total_sales = $11,
+                     total_expenses = $12,
+                     notes = COALESCE($13, notes),
                      closed_at = NOW()
-                 WHERE id = $1 AND status = 'open'",
+                 WHERE id = $1 AND status = 'open'
+                 RETURNING closed_at::text",
                 &[
                     &daily_closing_id,
                     &closed_by_user_id,
@@ -240,14 +284,67 @@ pub async fn calculate_daily_closing_db(
                     &card_payments_total,
                     &cash_receipts,
                     &bank_receipts,
+                    &total_returns_all,
                     &total_sales_dec,
-                    &cash_outflow,
+                    &pure_cash_expenses,
                     &notes,
                 ],
             )
             .await
             .map_err(|e| format!("فشل تحديث سجل إغلاق اليومية: {}", e))?;
+        summary.closed_at = closed_row.get(0);
     }
 
     Ok(summary)
+}
+
+/// جلب سجل إغلاقات الورديات السابقة للطباعة والمراجعة
+pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, String> {
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await?;
+
+    let rows = client
+        .query(
+            "SELECT id, opening_cash_balance::text, expected_cash_total::text,
+                    actual_cash_counted::text, cash_difference::text,
+                    total_bank_transfers::text, total_card_payments::text,
+                    total_cash_receipts::text, total_bank_receipts::text,
+                    total_sales_returns::text, total_sales::text,
+                    total_expenses::text, status::text,
+                    opened_at::text, closed_at::text
+             FROM daily_closings
+             ORDER BY id DESC LIMIT 20",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب سجل الإغلاقات اليومية: {}", e))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let bank_total = Decimal::from_str(&r.get::<_, String>(5)).unwrap_or(dec!(0));
+            let card_total = Decimal::from_str(&r.get::<_, String>(6)).unwrap_or(dec!(0));
+            let non_cash = (bank_total + card_total).round_dp(2);
+            DailyClosingSummary {
+                daily_closing_id: r.get(0),
+                opening_cash_balance: r.get(1),
+                cash_sales_inflow: "0.00".to_string(),
+                cash_receipts_inflow: r.get(7),
+                cash_expenses_outflow: r.get(11),
+                sales_returns_cash: r.get(9),
+                sales_returns_bank: "0.00".to_string(),
+                expected_cash_in_drawer: r.get(2),
+                actual_cash_counted: r.get(3),
+                cash_difference: r.get(4),
+                bank_transfer_total: r.get(5),
+                bank_receipts_inflow: r.get(8),
+                card_payments_total: r.get(6),
+                total_non_cash: non_cash.to_string(),
+                total_revenue_all_channels: r.get(10),
+                status: r.get(12),
+                opened_at: r.get(13),
+                closed_at: r.get(14),
+            }
+        })
+        .collect())
 }
