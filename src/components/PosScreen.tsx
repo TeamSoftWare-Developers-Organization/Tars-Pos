@@ -78,42 +78,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   const handlePrintCurrentInvoice = () => {
     const receiptItems = cart.map((item) => ({
-      name: item.product.name,
-      sku: item.product.sku,
-      quantity: item.quantity,
-      unit: item.product.unit || "حبة",
-      unitPrice: item.unitPrice,
-      lineTotal: item.quantity * item.unitPrice,
+      productName: item.product.name,
+      quantity: String(item.quantity),
+      unitPrice: item.unitPrice.toFixed(2),
+      lineTotal: (item.quantity * item.unitPrice).toFixed(2),
     }));
-    const paymentsList: {
-      methodName: string;
-      amount: number;
-      referenceNumber?: string;
-    }[] = [];
-    if (resolvedPayments.cash > 0) {
-      paymentsList.push({ methodName: "كاش", amount: resolvedPayments.cash });
-    }
-    if (resolvedPayments.bank > 0) {
-      paymentsList.push({
-        methodName: "تحويل بنكي",
-        amount: resolvedPayments.bank,
-        referenceNumber: bankRef || undefined,
-      });
-    }
     setPrintReceiptData({
-      shopName: "Tars POS — تَرس للزيوت والفلاتر",
       invoiceNumber:
         lastInvoice?.invoiceNumber ?? `INV-${Date.now().toString().slice(-6)}`,
-      createdAt: new Date().toLocaleString("ar-EG"),
+      dateTime: new Date().toLocaleString("ar-EG"),
       customerName: selectedCustomer?.name ?? "عميل نقدي عام",
       items: receiptItems,
-      subtotal,
-      discountAmount: discountNum,
-      totalAmount,
-      cashAmount: resolvedPayments.cash,
-      transferAmount: resolvedPayments.bank,
-      creditAmount: resolvedPayments.credit,
-      payments: paymentsList,
+      subtotal: subtotal.toFixed(2),
+      discountAmount: discountNum.toFixed(2),
+      taxAmount: "0.00",
+      totalAmount: totalAmount.toFixed(2),
+      cashPaid: resolvedPayments.cash.toFixed(2),
+      bankTransferPaid: resolvedPayments.bank.toFixed(2),
+      bankTransferRef: bankRef || null,
+      cardPaid: "0.00",
+      cardRef: null,
+      remainingCredit: resolvedPayments.credit.toFixed(2),
     });
     setTimeout(() => window.print(), 100);
   };

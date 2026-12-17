@@ -35,7 +35,7 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
     <div className="print-only thermal-receipt-80mm" dir="rtl">
       <div className="border-b border-dashed border-black pb-2 text-center">
         <h1 className="text-base font-black">Tars POS — تَرس</h1>
-        <p className="text-[10px]">قطع الغيار الأصلية والزيوت</p>
+        <p className="text-[10px]">الزيوت والفلاتر الأصلية</p>
         <p className="mt-1 font-mono text-[10px]">فاتورة: {data.invoiceNumber}</p>
         <p className="text-[10px]">{data.dateTime}</p>
         {data.customerName && (
