@@ -30,3 +30,4 @@ issued_licenses/
 *.dump
 *.sql.gz
 pg-runtime/
+TarsPOS/

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 // استبدل هذا النص بالمفتاح العام الناتج من أداة التوليد الخاصة بك (32 بايت Base64)
-const EMBEDDED_PUBLIC_KEY_B64: &str = "REPLACE_WITH_YOUR_32_BYTE_ED25519_PUBLIC_KEY_B64=";
+const EMBEDDED_PUBLIC_KEY_B64: &str = "pP5p2cZ0b8qQN23dSxIfXAkvpNnjtUOI0u/i/Bp6sn0=";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LicensePayload {
