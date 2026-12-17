@@ -18,7 +18,7 @@ export const LicenseActivationScreen: React.FC<
   LicenseActivationScreenProps
 > = ({
   initialStatus = null,
-  shopName = "Tars POS — قطع الغيار والزيوت",
+  shopName = "Tars POS — الزيوت والفلاتر",
   onActivated,
 }) => {
   const [status, setStatus] = useState<LicenseCheckStatus | null>(

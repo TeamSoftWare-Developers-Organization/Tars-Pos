@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckCircle2,
   ClipboardCheck,
+  CreditCard,
   Database,
   DatabaseBackup,
   FilePlus2,
@@ -46,6 +47,7 @@ import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
 import { SystemSettingsPage } from "./pages/SystemSettingsPage";
 import { UsersAndRolesPage } from "./pages/UsersAndRolesPage";
+import { PaymentMethodsPage } from "./pages/PaymentMethodsPage";
 import {
   type ActiveInventoryTab,
   InventoryWorkspacePage,
@@ -54,6 +56,7 @@ import {
 export type AppSectionId =
   | "pos"
   | "debts"
+  | "payment_methods"
   | "returns"
   | "inventory"
   | "purchases"
@@ -84,10 +87,11 @@ const NAV_ITEMS: {
 }[] = [
   { id: "pos", label: "نقطة البيع (POS)", permission: "pos.sell", icon: ShoppingBag },
   { id: "debts", label: "الديون وسندات القبض", permission: "treasury.manage", icon: Receipt },
+  { id: "payment_methods", label: "طرق الدفع والخزائن", permission: "treasury.manage", icon: CreditCard },
   { id: "returns", label: "مرتجعات البيع والشراء", permission: "pos.sell", icon: RotateCcw },
-  { id: "inventory", label: "المخزون وقطع الغيار", permission: "inventory.view", icon: Boxes },
+  { id: "inventory", label: "المخزون (الزيوت والفلاتر)", permission: "inventory.view", icon: Boxes },
   { id: "purchases", label: "فواتير المشتريات", permission: "inventory.view", icon: FilePlus2 },
-  { id: "periodic_audit", label: "الجرد الدوري والفروقات", permission: "inventory.view", icon: ClipboardCheck },
+  { id: "periodic_audit", label: "الجرد المستمر والدوري", permission: "inventory.view", icon: ClipboardCheck },
   { id: "daily_closing", label: "إغلاق اليومية", permission: "closing.manage", icon: Calculator },
   { id: "closing_reports", label: "تقارير وطباعة الإغلاق", permission: "closing.manage", icon: History },
   { id: "ai_insights", label: "الذكاء الاصطناعي (30%)", permission: "ai.view", icon: BrainCircuit },
@@ -327,7 +331,10 @@ export function AppShell({
               customers={data.customers}
               defaultWarehouseId={data.defaultWarehouseId}
               onRefreshData={onRefreshData}
+              onNavigateToDailyClosing={() => setActiveSection("daily_closing")}
             />
+          ) : activeSection === "payment_methods" ? (
+            <PaymentMethodsPage />
           ) : activeSection === "debts" ? (
             <CustomerDebtsScreen
               openShift={data.openShift}

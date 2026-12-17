@@ -54,7 +54,7 @@ export function InventoryWorkspacePage({
   // نموذج إضافة صنف جديد
   const [newSku, setNewSku] = useState("");
   const [newName, setNewName] = useState("");
-  const [newType, setNewType] = useState<"spare_part" | "oil" | "accessory" | "service">("spare_part");
+  const [newType, setNewType] = useState<"spare_part" | "oil" | "accessory" | "service">("oil");
   const [newViscosity, setNewViscosity] = useState("");
   const [newOem, setNewOem] = useState("");
   const [newCost, setNewCost] = useState("0.00");
@@ -257,7 +257,7 @@ export function InventoryWorkspacePage({
         </div>
       )}
 
-      {/* 1. قسم قطع الغيار والزيوت */}
+      {/* 1. قسم الزيوت والفلاتر */}
       {subTab === "products" && (
         <div className="space-y-5">
           <form
@@ -273,7 +273,7 @@ export function InventoryWorkspacePage({
             />
             <input
               required
-              placeholder="اسم قطعة الغيار أو الزيت"
+              placeholder="اسم الزيت أو الفلتر"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -287,13 +287,13 @@ export function InventoryWorkspacePage({
               }
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             >
-              <option value="spare_part">قطعة غيار</option>
-              <option value="oil">زيت / سوائل</option>
-              <option value="accessory">إكسسوار</option>
-              <option value="service">خدمة / مصنعية</option>
+              <option value="oil">زيت محرك / سوائل</option>
+              <option value="spare_part">فلتر (زيت / هواء / وقود / مكيف)</option>
+              <option value="accessory">إضافات ومواد صيانة</option>
+              <option value="service">خدمة تغيير زيت / مصنعية</option>
             </select>
             <input
-              placeholder="رقم OEM أو اللزوجة (5W-30)"
+              placeholder="اللزوجة (5W-30) أو رقم الفلتر"
               value={newType === "oil" ? newViscosity : newOem}
               onChange={(e) =>
                 newType === "oil"
@@ -564,6 +564,72 @@ export function InventoryWorkspacePage({
             >
               اعتماد الجرد الدوري وتسوية الفروقات
             </button>
+          </div>
+
+          {/* قسم الجرد المستمر (حركة بحركة) */}
+          <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-800">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h4 className="font-extrabold text-slate-900 dark:text-white">
+                  الجرد المستمر (رصيد المخزون الفوري حركة بحركة)
+                </h4>
+                <p className="text-xs text-slate-500">
+                  يتحدّث تلقائياً مع كل فاتورة بيع، فاتورة مشتريات، مرتجع، أو تسوية جرد دوري.
+                </p>
+              </div>
+              <span className="rounded-lg bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                نشط تلقائياً ({productsList.length} صنف)
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
+                    <th className="py-2">SKU</th>
+                    <th className="py-2">الزيت / الفلتر</th>
+                    <th className="py-2">التصنيف</th>
+                    <th className="py-2">الرصيد المتاح حالياً</th>
+                    <th className="py-2">الحالة</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productsList.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-xs text-slate-400">
+                        لا توجد أصناف مسجلة بعد — أضف الزيوت والفلاتر من تبويب «الزيوت والفلاتر» لتظهر حركتها الفورية هنا.
+                      </td>
+                    </tr>
+                  ) : (
+                    productsList.map((p) => {
+                      const qty = Number(stockMap.get(`${countWarehouseId}:${p.id}`) ?? "0");
+                      const isLow = qty <= 5;
+                      return (
+                        <tr key={p.id} className="border-b border-slate-100 dark:border-slate-800/50">
+                          <td className="py-2 font-mono text-xs">{p.sku}</td>
+                          <td className="py-2 font-semibold">{p.name}</td>
+                          <td className="py-2 text-xs text-slate-500">
+                            {p.productType === "oil" ? "زيت / سوائل" : "فلتر / صيانة"}
+                          </td>
+                          <td className="py-2 font-mono font-bold">{qty.toFixed(3)}</td>
+                          <td className="py-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-xs font-bold ${
+                                isLow
+                                  ? "bg-rose-100 text-rose-700"
+                                  : "bg-emerald-100 text-emerald-700"
+                              }`}
+                            >
+                              {isLow ? "منخفض — يلزم إعادة طلب" : "متوفر"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

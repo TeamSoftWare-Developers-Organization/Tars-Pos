@@ -268,6 +268,18 @@ pub fn run() {
                     guard.started_by_app = true;
                 }
             }
+            if std::env::var("DATABASE_URL").is_err() {
+                std::env::set_var(
+                    "DATABASE_URL",
+                    format!(
+                        "postgresql://{}:{}@127.0.0.1:{}/{}",
+                        cfg_clone.db_user,
+                        cfg_clone.db_password,
+                        cfg_clone.port,
+                        cfg_clone.db_name
+                    ),
+                );
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

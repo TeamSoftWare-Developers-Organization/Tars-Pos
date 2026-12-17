@@ -28,9 +28,7 @@ export function App() {
   const [licenseStatus, setLicenseStatus] = useState<LicenseCheckStatus | null>(
     null
   );
-  const [session, setSession] = useState<AuthenticatedSession | null>(
-    DEV_ADMIN_SESSION
-  );
+  const [session, setSession] = useState<AuthenticatedSession | null>(null);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [data, setData] = useState<PosBootstrapData>(EMPTY_BOOTSTRAP);
   const [loading, setLoading] = useState<boolean>(true);

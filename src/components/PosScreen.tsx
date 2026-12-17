@@ -8,11 +8,16 @@ import {
   Lock,
   Minus,
   Plus,
+  Printer,
   Search,
   ShoppingCart,
   Trash2,
   UserCheck,
 } from "lucide-react";
+import {
+  InvoiceReceiptPrint,
+  type InvoiceReceiptPrintData,
+} from "./print/InvoiceReceiptPrint";
 import type {
   CreateSalesInvoiceResult,
   CustomerDebtDto,
@@ -36,6 +41,7 @@ interface PosScreenProps {
   customers: CustomerDebtDto[];
   defaultWarehouseId: number;
   onRefreshData: () => Promise<void>;
+  onNavigateToDailyClosing?: () => void;
 }
 
 type PaymentMode = "cash" | "bank_transfer" | "credit" | "split";
@@ -46,6 +52,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   customers,
   defaultWarehouseId,
   onRefreshData,
+  onNavigateToDailyClosing,
 }) => {
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -66,6 +73,50 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   );
   const [lastClosedSummary, setLastClosedSummary] =
     useState<DailyClosingSummary | null>(null);
+  const [printReceiptData, setPrintReceiptData] =
+    useState<InvoiceReceiptPrintData | null>(null);
+
+  const handlePrintCurrentInvoice = () => {
+    const receiptItems = cart.map((item) => ({
+      name: item.product.name,
+      sku: item.product.sku,
+      quantity: item.quantity,
+      unit: item.product.unit || "حبة",
+      unitPrice: item.unitPrice,
+      lineTotal: item.quantity * item.unitPrice,
+    }));
+    const paymentsList: {
+      methodName: string;
+      amount: number;
+      referenceNumber?: string;
+    }[] = [];
+    if (resolvedPayments.cash > 0) {
+      paymentsList.push({ methodName: "كاش", amount: resolvedPayments.cash });
+    }
+    if (resolvedPayments.bank > 0) {
+      paymentsList.push({
+        methodName: "تحويل بنكي",
+        amount: resolvedPayments.bank,
+        referenceNumber: bankRef || undefined,
+      });
+    }
+    setPrintReceiptData({
+      shopName: "Tars POS — تَرس للزيوت والفلاتر",
+      invoiceNumber:
+        lastInvoice?.invoiceNumber ?? `INV-${Date.now().toString().slice(-6)}`,
+      createdAt: new Date().toLocaleString("ar-EG"),
+      customerName: selectedCustomer?.name ?? "عميل نقدي عام",
+      items: receiptItems,
+      subtotal,
+      discountAmount: discountNum,
+      totalAmount,
+      cashAmount: resolvedPayments.cash,
+      transferAmount: resolvedPayments.bank,
+      creditAmount: resolvedPayments.credit,
+      payments: paymentsList,
+    });
+    setTimeout(() => window.print(), 100);
+  };
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -240,56 +291,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Shift Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        {openShift && openShift.status === "open" ? (
-          <>
-            <div className="flex items-center gap-3">
-              <span className="inline-flex h-3 w-3 rounded-full bg-emerald-500" />
-              <span className="text-sm font-bold text-slate-900 dark:text-white">
-                وردية مفتوحة #{openShift.id}
-              </span>
-              <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                رصيد البداية: {openShift.openingCashBalance} ج.م
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsClosingModalOpen(true)}
-              className="flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white shadow transition hover:bg-amber-700"
-            >
-              <Lock className="h-4 w-4" />
-              <span>إغلاق الوردية</span>
-            </button>
-          </>
-        ) : (
-          <div className="flex w-full flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
-              <AlertCircle className="h-5 w-5" />
-              <span className="text-sm font-bold">
-                لا توجد وردية مفتوحة — البيع وسندات القبض متوقفة حتى فتح وردية جديدة
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={openingCashInput}
-                onChange={(e) => setOpeningCashInput(e.target.value)}
-                placeholder="رصيد البداية"
-                className="w-36 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-              <button
-                type="button"
-                onClick={handleOpenShift}
-                className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
-              >
-                فتح وردية جديدة
-              </button>
-            </div>
-          </div>
-        )}
+      {/* Daily Status Bar — بدون نظام ورديات، إغلاق يومية مباشر */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-3 w-3 rounded-full bg-emerald-500" />
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            نقطة بيع الزيوت والفلاتر — اليومية النشطة
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (onNavigateToDailyClosing) {
+              onNavigateToDailyClosing();
+            } else {
+              setIsClosingModalOpen(true);
+            }
+          }}
+          className="flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white shadow transition hover:bg-amber-700"
+        >
+          <Lock className="h-4 w-4" />
+          <span>إغلاق اليومية</span>
+        </button>
       </div>
 
       {/* Notifications */}
@@ -333,7 +356,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث باسم القطعة، الزيت، أو كود SKU..."
+              placeholder="ابحث باسم الزيت، الفلتر، أو كود SKU..."
               className="w-full rounded-2xl border border-slate-200 bg-white py-3.5 pr-12 pl-4 text-sm text-slate-900 shadow-sm focus:border-amber-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
             />
           </div>
@@ -614,24 +637,33 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={
-              submitting ||
-              cart.length === 0 ||
-              !openShift ||
-              openShift.status !== "open" ||
-              isCreditOverLimit
-            }
-            onClick={handleCheckout}
-            className="mt-5 w-full rounded-2xl bg-emerald-600 py-4 text-base font-extrabold text-white shadow-lg transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {submitting
-              ? "جاري تسجيل الفاتورة والقيد..."
-              : `اعتماد الفاتورة (${totalAmount.toFixed(2)} ج.م)`}
-          </button>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              disabled={submitting || cart.length === 0 || isCreditOverLimit}
+              onClick={handleCheckout}
+              className="flex-1 rounded-2xl bg-emerald-600 py-4 text-base font-extrabold text-white shadow-lg transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {submitting
+                ? "جاري تسجيل الفاتورة والقيد..."
+                : `اعتماد الفاتورة (${totalAmount.toFixed(2)} ج.م)`}
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePrintCurrentInvoice}
+              disabled={cart.length === 0 && !lastInvoice}
+              className="flex items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-4 text-sm font-bold text-slate-800 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+              <Printer className="h-5 w-5" />
+              <span>طباعة فاتورة بيع</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* قالب طباعة فاتورة البيع الحرارية */}
+      {printReceiptData && <InvoiceReceiptPrint data={printReceiptData} />}
 
       {/* Shift Closing Modal triggered from POS */}
       {openShift && (
