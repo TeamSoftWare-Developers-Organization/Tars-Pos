@@ -272,11 +272,8 @@ pub fn run() {
                 std::env::set_var(
                     "DATABASE_URL",
                     format!(
-                        "postgresql://{}:{}@127.0.0.1:{}/{}",
-                        cfg_clone.db_user,
-                        cfg_clone.db_password,
-                        cfg_clone.port,
-                        cfg_clone.db_name
+                        "postgresql://tars_user:strong_password@{}:{}/tars_pos_db",
+                        cfg_clone.host, cfg_clone.port
                     ),
                 );
             }
