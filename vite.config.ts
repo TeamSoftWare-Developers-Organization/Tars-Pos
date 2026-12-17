@@ -18,7 +18,6 @@ export default defineConfig({
     "process.argv": [],
     "process.versions": {},
     "process.platform": JSON.stringify("browser"),
-    "process.cwd": "(() => '/')",
   },
   server: {
     port: 1420,
