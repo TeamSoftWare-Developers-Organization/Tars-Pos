@@ -88,6 +88,14 @@ jobs:
           Expand-Archive -Path $zipPath -DestinationPath $extractRoot -Force
           Remove-Item $zipPath -Force
 
+          # تقليص حجم حزمة Windows بحذف الملفات غير الضرورية للتشغيل (pgAdmin, docs, symbols, headers, StackBuilder)
+          foreach ($unused in @("pgAdmin 4", "doc", "include", "symbols", "StackBuilder")) {
+            $unusedPath = Join-Path $extractRoot "pgsql\$unused"
+            if (Test-Path $unusedPath) {
+              Remove-Item -Path $unusedPath -Recurse -Force
+            }
+          }
+
           foreach ($exe in @("initdb.exe", "pg_ctl.exe", "pg_isready.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe")) {
             $target = Join-Path $extractRoot "pgsql\bin\$exe"
             if (-not (Test-Path $target)) {
