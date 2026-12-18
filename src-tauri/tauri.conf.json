@@ -24,7 +24,7 @@
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "targets": ["nsis", "msi"],
     "icon": ["icons/icon.ico"],
     "resources": [
