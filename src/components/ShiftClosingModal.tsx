@@ -163,7 +163,15 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-600 dark:text-slate-400">
-                        - مصروفات كاش:
+                        - مصروفات النقل النقدية:
+                      </span>
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">
+                        {summary.transportExpensesCash} ج.م
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">
+                        - مصروفات كاش أخرى:
                       </span>
                       <span className="font-semibold text-rose-600 dark:text-rose-400">
                         {summary.cashExpensesOutflow} ج.م

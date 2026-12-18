@@ -13,6 +13,7 @@ pub struct DailyClosingSummary {
     pub cash_sales_inflow: String,
     pub cash_receipts_inflow: String,
     pub cash_expenses_outflow: String,
+    pub transport_expenses_cash: String,
     pub sales_returns_cash: String,
     pub sales_returns_bank: String,
     /// الرصيد المتوقع فعلياً داخل درج الكاش فقط (دون التحويلات أو البطاقات)
@@ -61,6 +62,7 @@ pub fn compute_closing_math(
         cash_sales_inflow: cash_sales.round_dp(2).to_string(),
         cash_receipts_inflow: cash_receipts.round_dp(2).to_string(),
         cash_expenses_outflow: cash_outflow.round_dp(2).to_string(),
+        transport_expenses_cash: "0.00".to_string(),
         sales_returns_cash: "0.00".to_string(),
         sales_returns_bank: "0.00".to_string(),
         expected_cash_in_drawer: metrics.expected_cash.to_string(),
@@ -188,7 +190,20 @@ pub async fn calculate_daily_closing_db(
         }
     }
 
-    // 3. حساب المصروفات/المسحوبات النقدية من خزينة الكاش فقط خلال هذه الوردية (دون تكرار المرتجعات)
+    // 2.3 حساب مصروفات النقل النقدية خلال هذه الوردية
+    let transport_row = client
+        .query_one(
+            "SELECT COALESCE(SUM(amount), 0)::text
+             FROM transport_expenses
+             WHERE daily_closing_id = $1 AND payment_method_code = 'cash'",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("خطأ في تجميع مصروفات النقل النقدية: {}", e))?;
+    let transport_expenses_cash =
+        Decimal::from_str(&transport_row.get::<_, String>(0)).unwrap_or(dec!(0));
+
+    // 3. حساب المصروفات/المسحوبات النقدية من خزينة الكاش فقط خلال هذه الوردية (دون تكرار المرتجعات أو النقل)
     let expense_row = client
         .query_one(
             "SELECT COALESCE(SUM(tt.amount), 0)::text
@@ -196,7 +211,7 @@ pub async fn calculate_daily_closing_db(
              JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
              WHERE tt.daily_closing_id = $1
                AND tt.tx_type = 'outflow'
-               AND tt.category != 'sales_return'
+               AND tt.category NOT IN ('sales_return', 'transport_expense')
                AND ta.type = 'cash_box'",
             &[&daily_closing_id],
         )
@@ -205,7 +220,8 @@ pub async fn calculate_daily_closing_db(
 
     let cash_outflow_str: String = expense_row.get(0);
     let pure_cash_expenses = Decimal::from_str(&cash_outflow_str).unwrap_or(dec!(0));
-    let total_cash_outflow = (pure_cash_expenses + sales_returns_cash).round_dp(2);
+    let total_cash_outflow =
+        (pure_cash_expenses + sales_returns_cash + transport_expenses_cash).round_dp(2);
 
     let counted_dec = match actual_cash_counted {
         Some(ref s) if !s.trim().is_empty() => Some(
@@ -234,6 +250,7 @@ pub async fn calculate_daily_closing_db(
         final_status,
     );
     summary.cash_expenses_outflow = pure_cash_expenses.round_dp(2).to_string();
+    summary.transport_expenses_cash = transport_expenses_cash.round_dp(2).to_string();
     summary.sales_returns_cash = sales_returns_cash.round_dp(2).to_string();
     summary.sales_returns_bank = sales_returns_bank.round_dp(2).to_string();
     summary.opened_at = opened_at;
@@ -331,6 +348,7 @@ pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, 
                 cash_sales_inflow: "0.00".to_string(),
                 cash_receipts_inflow: r.get(7),
                 cash_expenses_outflow: r.get(11),
+                transport_expenses_cash: "0.00".to_string(),
                 sales_returns_cash: r.get(9),
                 sales_returns_bank: "0.00".to_string(),
                 expected_cash_in_drawer: r.get(2),

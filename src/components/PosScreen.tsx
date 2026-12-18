@@ -1,8 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Banknote,
+  Barcode,
+  Box,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   Landmark,
   Lock,
@@ -33,6 +38,7 @@ interface CartItem {
   product: PosProductDto;
   quantity: number;
   unitPrice: number;
+  saleUnit: "piece" | "box";
 }
 
 interface PosScreenProps {
@@ -55,6 +61,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   onNavigateToDailyClosing,
 }) => {
   const [search, setSearch] = useState("");
+  const [stockFilter, setStockFilter] = useState<
+    "all" | "low" | "out" | "boxed"
+  >("all");
+  const [page, setPage] = useState(1);
+  const pageSize = 6;
+  const [barcodeInput, setBarcodeInput] = useState("");
+  const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
+  const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | "">("");
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("cash");
@@ -62,6 +76,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [bankAmount, setBankAmount] = useState<string>("");
   const [bankRef, setBankRef] = useState<string>("");
   const [discountAmount, setDiscountAmount] = useState<string>("0");
+  const [dueDate, setDueDate] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
 
   const [openingCashInput, setOpeningCashInput] = useState<string>("1000");
@@ -103,14 +118,47 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setTimeout(() => window.print(), 100);
   };
 
+  const lowStockCount = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          p.productType !== "service" &&
+          Number(p.stockQuantity) <= Number(p.minStockAlert)
+      ).length,
+    [products]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
-    );
-  }, [products, search]);
+    return products.filter((p) => {
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q));
+      if (!matchesSearch) return false;
+
+      const qty = Number(p.stockQuantity);
+      const min = Number(p.minStockAlert);
+      if (stockFilter === "low") {
+        return p.productType !== "service" && qty > 0 && qty <= min;
+      }
+      if (stockFilter === "out") {
+        return p.productType !== "service" && qty <= 0;
+      }
+      if (stockFilter === "boxed") {
+        return Number(p.unitsPerBox) > 1;
+      }
+      return true;
+    });
+  }, [products, search, stockFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const paginatedProducts = useMemo(() => {
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * pageSize;
+    return filteredProducts.slice(start, start + pageSize);
+  }, [filteredProducts, page, totalPages]);
 
   const subtotal = useMemo(
     () =>
@@ -149,7 +197,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     resolvedPayments.credit > 0 &&
     (!selectedCustomer || resolvedPayments.credit > availableCreditNum);
 
-  const addToCart = (product: PosProductDto) => {
+  const addToCart = useCallback((product: PosProductDto) => {
     setErrorMsg(null);
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.product.id === product.id);
@@ -167,9 +215,94 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           product,
           quantity: 1,
           unitPrice: Number(product.sellingPrice),
+          saleUnit: "piece",
         },
       ];
     });
+  }, []);
+
+  const handleBarcodeScan = useCallback(
+    (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code) return;
+      const found = products.find(
+        (p) =>
+          (p.barcode && p.barcode.trim() === code) ||
+          p.sku.trim().toLowerCase() === code.toLowerCase()
+      );
+      if (found) {
+        addToCart(found);
+        setBarcodeNotice(`تمت إضافة: ${found.name}`);
+      } else {
+        setBarcodeNotice(`لم يتم العثور على صنف بالباركود: ${code}`);
+      }
+      setBarcodeInput("");
+    },
+    [products, addToCart]
+  );
+
+  // مستمع باركود دائم الاستماع على مستوى النافذة
+  useEffect(() => {
+    let buffer = "";
+    let lastKeyTime = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const isBarcodeField = active === barcodeInputRef.current;
+      const isOtherInput =
+        active &&
+        !isBarcodeField &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable);
+
+      if (isOtherInput || isClosingModalOpen) return;
+
+      const now = Date.now();
+      if (now - lastKeyTime > 120) {
+        buffer = "";
+      }
+      lastKeyTime = now;
+
+      if (e.key === "Enter") {
+        if (!isBarcodeField && buffer.length >= 3) {
+          e.preventDefault();
+          handleBarcodeScan(buffer);
+          buffer = "";
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        buffer += e.key;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleBarcodeScan, isClosingModalOpen]);
+
+  const toggleSaleUnit = (productId: number) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.product.id !== productId) return item;
+        const nextUnit: "piece" | "box" =
+          item.saleUnit === "piece" ? "box" : "piece";
+        const unitsPerBox = Number(item.product.unitsPerBox || 1);
+        const nextPrice =
+          nextUnit === "box"
+            ? item.product.boxSellingPrice
+              ? Number(item.product.boxSellingPrice)
+              : Number(item.product.sellingPrice) * unitsPerBox
+            : Number(item.product.sellingPrice);
+        return {
+          ...item,
+          saleUnit: nextUnit,
+          unitPrice: nextPrice,
+        };
+      })
+    );
   };
 
   const updateQty = (productId: number, delta: number) => {
@@ -249,12 +382,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         dailyClosingId: openShift.id,
         discountAmount: discountNum.toFixed(2),
         taxAmount: "0.00",
+        dueDate: resolvedPayments.credit > 0 && dueDate ? dueDate : null,
         notes: notes.trim() || null,
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity.toFixed(3),
           unitPrice: item.unitPrice.toFixed(2),
           discount: "0.00",
+          saleUnit: item.saleUnit,
         })),
         payments,
       });
@@ -265,6 +400,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       setBankAmount("");
       setBankRef("");
       setDiscountAmount("0");
+      setDueDate("");
       setNotes("");
       await onRefreshData();
     } catch (err) {
@@ -335,49 +471,160 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Products Catalog */}
         <div className="space-y-4 lg:col-span-7">
-          <div className="relative">
-            <Search className="absolute right-4 top-3.5 h-5 w-5 text-slate-400" />
+          {/* Always-Active Barcode Listener Bar */}
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+            <Barcode className="h-5 w-5 text-amber-600" />
             <input
+              ref={barcodeInputRef}
               type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث باسم الزيت، الفلتر، أو كود SKU..."
-              className="w-full rounded-2xl border border-slate-200 bg-white py-3.5 pr-12 pl-4 text-sm text-slate-900 shadow-sm focus:border-amber-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              value={barcodeInput}
+              onChange={(e) => setBarcodeInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleBarcodeScan(barcodeInput);
+                }
+              }}
+              placeholder="قارئ الباركود دائم الاستماع (امسح الباركود أو اكتبه واضغط Enter)..."
+              className="flex-1 rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-amber-800 dark:bg-slate-900 dark:text-white"
             />
+            {barcodeNotice && (
+              <span className="rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-amber-700 shadow-sm dark:bg-slate-800 dark:text-amber-300">
+                {barcodeNotice}
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {filteredProducts.map((product) => (
+          {/* Search & Low-Stock Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="absolute right-4 top-3.5 h-5 w-5 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="ابحث باسم القطعة، الزيت، الباركود، أو SKU..."
+                className="w-full rounded-2xl border border-slate-200 bg-white py-3 pr-12 pl-4 text-sm text-slate-900 shadow-sm focus:border-amber-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+
+            {lowStockCount > 0 && (
+              <span className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-bold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                <AlertTriangle className="h-4 w-4" />
+                <span>{lowStockCount} أصناف منخفضة/نافذة</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: "all", label: "الكل" },
+              { id: "low", label: "قارب على النفاذ" },
+              { id: "out", label: "نفذت الكمية" },
+              { id: "boxed", label: "يدعم البيع بالصندوق" },
+            ].map((f) => (
               <button
-                key={product.id}
+                key={f.id}
                 type="button"
-                onClick={() => addToCart(product)}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                onClick={() => {
+                  setStockFilter(f.id as "all" | "low" | "out" | "boxed");
+                  setPage(1);
+                }}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  stockFilter === f.id
+                    ? "bg-amber-600 text-white shadow"
+                    : "bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300"
+                }`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {product.sku}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      المتاح: {product.stockQuantity} {product.unit}
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
-                    {product.name}
-                  </h3>
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <span className="text-lg font-extrabold text-amber-600 dark:text-amber-400">
-                    {product.sellingPrice} ج.م
-                  </span>
-                  <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                    + إضافة
-                  </span>
-                </div>
+                {f.label}
               </button>
             ))}
           </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {paginatedProducts.map((product) => {
+              const qtyNum = Number(product.stockQuantity);
+              const minNum = Number(product.minStockAlert);
+              const isOut = product.productType !== "service" && qtyNum <= 0;
+              const isLow =
+                product.productType !== "service" && qtyNum > 0 && qtyNum <= minNum;
+              return (
+                <button
+                  key={product.id}
+                  type="button"
+                  onClick={() => addToCart(product)}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {product.sku}
+                      </span>
+                      {isOut ? (
+                        <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          نفذت الكمية
+                        </span>
+                      ) : isLow ? (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          منخفض ({product.stockQuantity})
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          المتاح: {product.stockQuantity} {product.unit}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
+                      {product.name}
+                    </h3>
+                    {Number(product.unitsPerBox) > 1 && (
+                      <p className="mt-1 text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                        الصندوق = {product.unitsPerBox} {product.unit}
+                      </p>
+                    )}
+                  </div>
+                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <span className="text-lg font-extrabold text-amber-600 dark:text-amber-400">
+                      {product.sellingPrice} ج.م
+                    </span>
+                    <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                      + إضافة
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="flex items-center gap-1 rounded-lg px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="h-4 w-4" />
+                <span>السابق</span>
+              </button>
+              <span>
+                صفحة {page} من {totalPages} ({filteredProducts.length} صنف)
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="flex items-center gap-1 rounded-lg px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+              >
+                <span>التالي</span>
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Cart & Multi-Payment Panel */}
@@ -417,9 +664,26 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         {item.product.name}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {item.unitPrice.toFixed(2)} × {item.quantity} ={" "}
-                        {(item.unitPrice * item.quantity).toFixed(2)} ج.م
+                        {item.unitPrice.toFixed(2)} × {item.quantity} (
+                        {item.saleUnit === "box"
+                          ? `صندوق × ${item.product.unitsPerBox}`
+                          : item.product.unit}
+                        ) = {(item.unitPrice * item.quantity).toFixed(2)} ج.م
                       </p>
+                      {Number(item.product.unitsPerBox) > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSaleUnit(item.product.id)}
+                          className="mt-1 inline-flex items-center gap-1 rounded-lg bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-200 dark:bg-sky-950/60 dark:text-sky-300"
+                        >
+                          <Box className="h-3 w-3" />
+                          <span>
+                            {item.saleUnit === "box"
+                              ? "تبديل إلى قطعة"
+                              : `تبديل إلى صندوق (${item.product.unitsPerBox})`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -611,6 +875,20 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   </div>
                 )}
               </div>
+
+              {resolvedPayments.credit > 0 && (
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600 dark:text-slate-400">
+                    تاريخ استحقاق الآجل (اختياري)
+                  </label>
+                  <input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                </div>
+              )}
 
               <input
                 type="text"

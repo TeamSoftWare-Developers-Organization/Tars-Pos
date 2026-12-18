@@ -5,19 +5,29 @@ import type {
   BackupResult,
   CreateCustomerReceiptRequest,
   CreateCustomerReceiptResult,
+  CreatePurchaseCreditInvoiceRequest,
+  CreatePurchaseCreditInvoiceResult,
   CreatePurchaseReturnRequest,
   CreatePurchaseReturnResult,
   CreateSalesInvoiceRequest,
   CreateSalesInvoiceResult,
   CreateSalesReturnRequest,
   CreateSalesReturnResult,
+  CreateTransportExpenseRequest,
   CustomerDebtDto,
   CustomerStatementEntryDto,
   DailyClosingSummary,
+  DamagedInventoryDto,
   OpenShiftDto,
+  OperationsLogsDto,
   PosBootstrapData,
+  RecordDamagedInventoryRequest,
   ReturnsBootstrapData,
+  SalesArchiveFilter,
+  SalesArchiveResponse,
+  SalesInvoiceDetailsDto,
   SaveBackupProfileRequest,
+  TransportExpenseDto,
 } from "../tauri-types";
 
 const isTauriRuntime = () =>
@@ -39,41 +49,57 @@ const mockProducts = [
   {
     id: 1,
     sku: "OIL-5W30-4L",
+    barcode: "6221001000011",
     name: "زيت محرك تخليقي 5W-30 (4 لتر)",
     productType: "oil",
     unit: "عبوة",
     costPrice: "500.00",
     sellingPrice: "700.00",
+    unitsPerBox: "4.000",
+    boxSellingPrice: "2700.00",
+    minStockAlert: "10.00",
     stockQuantity: "24.000",
   },
   {
     id: 2,
     sku: "FLT-OEM-101",
+    barcode: "6221001000028",
     name: "فلتر زيت أصلي OEM",
     productType: "spare_part",
     unit: "قطعة",
     costPrice: "100.00",
     sellingPrice: "150.00",
-    stockQuantity: "40.000",
+    unitsPerBox: "12.000",
+    boxSellingPrice: "1680.00",
+    minStockAlert: "8.00",
+    stockQuantity: "6.000",
   },
   {
     id: 3,
     sku: "BRK-PAD-220",
+    barcode: "6221001000035",
     name: "طقم تيل فرامل أمامي سيراميك",
     productType: "spare_part",
     unit: "طقم",
     costPrice: "650.00",
     sellingPrice: "900.00",
-    stockQuantity: "12.000",
+    unitsPerBox: "6.000",
+    boxSellingPrice: "5100.00",
+    minStockAlert: "5.00",
+    stockQuantity: "0.000",
   },
   {
     id: 4,
     sku: "SRV-OIL-CHG",
+    barcode: "6221001000042",
     name: "خدمة تغيير زيت وفحص دوري",
     productType: "service",
     unit: "خدمة",
     costPrice: "0.00",
     sellingPrice: "120.00",
+    unitsPerBox: "1.000",
+    boxSellingPrice: null,
+    minStockAlert: "0.00",
     stockQuantity: "999.000",
   },
 ];
@@ -320,6 +346,7 @@ export async function calculateDailyClosing(
     cashSalesInflow: mockCashSales.toFixed(2),
     cashReceiptsInflow: mockCashReceipts.toFixed(2),
     cashExpensesOutflow: "0.00",
+    transportExpensesCash: "0.00",
     salesReturnsCash: "0.00",
     salesReturnsBank: "0.00",
     expectedCashInDrawer: expected.toFixed(2),
@@ -542,4 +569,114 @@ export async function getBackupLogs(): Promise<BackupLogDto[]> {
     return invoke<BackupLogDto[]>("get_backup_logs");
   }
   return [...mockBackupLogs];
+}
+
+let mockTransportExpenses: TransportExpenseDto[] = [];
+let mockDamagedRecords: DamagedInventoryDto[] = [];
+
+export async function createTransportExpense(
+  request: CreateTransportExpenseRequest
+): Promise<TransportExpenseDto> {
+  if (isTauriRuntime()) {
+    return invoke<TransportExpenseDto>("create_transport_expense", { request });
+  }
+  const dto: TransportExpenseDto = {
+    id: Date.now(),
+    expenseNumber: `TRN-${Date.now()}`,
+    paymentMethodCode: request.paymentMethodCode,
+    amount: Number(request.amount).toFixed(2),
+    carrierName: request.carrierName ?? null,
+    referenceNumber: request.referenceNumber ?? null,
+    notes: request.notes ?? null,
+    createdAt: new Date().toISOString(),
+  };
+  mockTransportExpenses = [dto, ...mockTransportExpenses];
+  return dto;
+}
+
+export async function createPurchaseCreditInvoice(
+  request: CreatePurchaseCreditInvoiceRequest
+): Promise<CreatePurchaseCreditInvoiceResult> {
+  if (isTauriRuntime()) {
+    return invoke<CreatePurchaseCreditInvoiceResult>(
+      "create_purchase_credit_invoice",
+      { request }
+    );
+  }
+  const total = request.items.reduce(
+    (s, i) => s + Number(i.quantity) * Number(i.unitCost),
+    0
+  );
+  const paid = Number(request.paidAmount ?? 0);
+  const rem = Math.max(0, total - paid);
+  return {
+    invoiceId: Date.now(),
+    invoiceNumber: `PINV-${Date.now()}`,
+    status: rem === 0 ? "completed" : paid > 0 ? "partial" : "credit",
+    totalAmount: total.toFixed(2),
+    paidAmount: paid.toFixed(2),
+    remainingAmount: rem.toFixed(2),
+    journalEntryId: Date.now(),
+  };
+}
+
+export async function recordDamagedInventory(
+  request: RecordDamagedInventoryRequest
+): Promise<DamagedInventoryDto> {
+  if (isTauriRuntime()) {
+    return invoke<DamagedInventoryDto>("record_damaged_inventory", { request });
+  }
+  const prod = mockProducts.find((p) => p.id === request.productId);
+  const cost = Number(prod?.costPrice ?? 0);
+  const qty = Number(request.quantity);
+  const dto: DamagedInventoryDto = {
+    id: Date.now(),
+    recordNumber: `DMG-${Date.now()}`,
+    productId: request.productId,
+    productName: prod?.name ?? "صنف",
+    quantity: qty.toFixed(3),
+    unitCost: cost.toFixed(2),
+    totalLoss: (qty * cost).toFixed(2),
+    reason: request.reason,
+    damagedAt: new Date().toISOString(),
+  };
+  mockDamagedRecords = [dto, ...mockDamagedRecords];
+  return dto;
+}
+
+export async function getSalesInvoicesArchive(
+  filter: SalesArchiveFilter
+): Promise<SalesArchiveResponse> {
+  if (isTauriRuntime()) {
+    return invoke<SalesArchiveResponse>("get_sales_invoices_archive", {
+      filter,
+    });
+  }
+  return {
+    items: [],
+    totalCount: 0,
+    page: filter.page ?? 1,
+    pageSize: filter.pageSize ?? 10,
+  };
+}
+
+export async function getSalesInvoiceDetails(
+  invoiceId: number
+): Promise<SalesInvoiceDetailsDto> {
+  if (isTauriRuntime()) {
+    return invoke<SalesInvoiceDetailsDto>("get_sales_invoice_details", {
+      invoiceId,
+    });
+  }
+  throw new Error("غير متاح في وضع المحاكاة.");
+}
+
+export async function getOperationsLogs(): Promise<OperationsLogsDto> {
+  if (isTauriRuntime()) {
+    return invoke<OperationsLogsDto>("get_operations_logs");
+  }
+  return {
+    transportExpenses: [...mockTransportExpenses],
+    damagedRecords: [...mockDamagedRecords],
+  };
 }

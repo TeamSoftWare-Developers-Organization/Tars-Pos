@@ -53,6 +53,7 @@ export interface DailyClosingSummary {
   cashSalesInflow: string;
   cashReceiptsInflow: string;
   cashExpensesOutflow: string;
+  transportExpensesCash: string;
   salesReturnsCash: string;
   salesReturnsBank: string;
   expectedCashInDrawer: string;
@@ -74,6 +75,7 @@ export interface SaleItemInput {
   quantity: string;
   unitPrice: string;
   discount?: string;
+  saleUnit?: "piece" | "box";
 }
 
 export interface SalePaymentInput {
@@ -89,6 +91,7 @@ export interface CreateSalesInvoiceRequest {
   createdByUserId?: number | null;
   discountAmount?: string;
   taxAmount?: string;
+  dueDate?: string | null;
   notes?: string | null;
   items: SaleItemInput[];
   payments: SalePaymentInput[];
@@ -153,11 +156,15 @@ export interface CustomerStatementEntryDto {
 export interface PosProductDto {
   id: number;
   sku: string;
+  barcode: string | null;
   name: string;
   productType: string;
   unit: string;
   costPrice: string;
   sellingPrice: string;
+  unitsPerBox: string;
+  boxSellingPrice: string | null;
+  minStockAlert: string;
   stockQuantity: string;
 }
 
@@ -331,6 +338,144 @@ export interface BackupLogDto {
   engine: string;
   message: string | null;
   createdAt: string;
+}
+
+export interface CreateTransportExpenseRequest {
+  purchaseInvoiceId?: number | null;
+  dailyClosingId?: number | null;
+  paymentMethodCode: "cash" | "bank_transfer";
+  amount: string;
+  carrierName?: string | null;
+  referenceNumber?: string | null;
+  notes?: string | null;
+  createdByUserId?: number | null;
+}
+
+export interface TransportExpenseDto {
+  id: number;
+  expenseNumber: string;
+  paymentMethodCode: string;
+  amount: string;
+  carrierName: string | null;
+  referenceNumber: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface PurchaseCreditItemInput {
+  productId: number;
+  quantity: string;
+  unitCost: string;
+}
+
+export interface CreatePurchaseCreditInvoiceRequest {
+  supplierId: number;
+  warehouseId?: number | null;
+  paidAmount?: string;
+  paymentMethodCode?: "cash" | "bank_transfer";
+  dueDate?: string | null;
+  notes?: string | null;
+  createdByUserId?: number | null;
+  items: PurchaseCreditItemInput[];
+}
+
+export interface CreatePurchaseCreditInvoiceResult {
+  invoiceId: number;
+  invoiceNumber: string;
+  status: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  journalEntryId: number;
+}
+
+export interface RecordDamagedInventoryRequest {
+  warehouseId?: number | null;
+  productId: number;
+  quantity: string;
+  reason: string;
+  damagedAt?: string | null;
+  createdByUserId?: number | null;
+}
+
+export interface DamagedInventoryDto {
+  id: number;
+  recordNumber: string;
+  productId: number;
+  productName: string;
+  quantity: string;
+  unitCost: string;
+  totalLoss: string;
+  reason: string;
+  damagedAt: string;
+}
+
+export interface SalesArchiveFilter {
+  search?: string;
+  status?: "all" | "completed" | "partial" | "credit";
+  paymentMethod?: "all" | "cash" | "bank_transfer" | "credit";
+  fromDate?: string;
+  toDate?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface SalesArchiveRowDto {
+  id: number;
+  invoiceNumber: string;
+  customerId: number | null;
+  customerName: string | null;
+  status: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  paymentSummary: string;
+  dueDate: string | null;
+  createdAt: string;
+}
+
+export interface SalesArchiveResponse {
+  items: SalesArchiveRowDto[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface SalesInvoiceDetailItemDto {
+  productId: number;
+  productName: string;
+  quantity: string;
+  unitPrice: string;
+  lineTotal: string;
+}
+
+export interface SalesInvoiceDetailPaymentDto {
+  paymentMethodCode: string;
+  amount: string;
+  referenceNumber: string | null;
+}
+
+export interface SalesInvoiceDetailsDto {
+  id: number;
+  invoiceNumber: string;
+  customerId: number | null;
+  customerName: string | null;
+  status: string;
+  subtotal: string;
+  discountAmount: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  dueDate: string | null;
+  notes: string | null;
+  createdAt: string;
+  items: SalesInvoiceDetailItemDto[];
+  payments: SalesInvoiceDetailPaymentDto[];
+}
+
+export interface OperationsLogsDto {
+  transportExpenses: TransportExpenseDto[];
+  damagedRecords: DamagedInventoryDto[];
 }
 
 export interface RunAiEngineRequest {

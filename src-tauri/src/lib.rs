@@ -22,6 +22,14 @@ use commands::daily_closing::{
     calculate_daily_closing_db, get_daily_closing_history_db, DailyClosingSummary,
 };
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
+use commands::operations::{
+    create_purchase_credit_invoice_db, create_transport_expense_db, get_operations_logs_db,
+    get_sales_invoice_details_db, get_sales_invoices_archive_db, record_damaged_inventory_db,
+    CreatePurchaseCreditInvoiceRequest, CreatePurchaseCreditInvoiceResult,
+    CreateTransportExpenseRequest, DamagedInventoryDto, OperationsLogsDto,
+    RecordDamagedInventoryRequest, SalesArchiveFilter, SalesArchiveResponse,
+    SalesInvoiceDetailsDto, TransportExpenseDto,
+};
 use commands::printer::print_raw_receipt_linux_impl;
 use commands::returns::{
     create_purchase_return_db, create_sales_return_db, get_returns_bootstrap_data_db,
@@ -234,6 +242,44 @@ pub async fn get_backup_logs() -> Result<Vec<BackupLogDto>, String> {
     get_backup_logs_db().await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_transport_expense(
+    request: CreateTransportExpenseRequest,
+) -> Result<TransportExpenseDto, String> {
+    create_transport_expense_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_purchase_credit_invoice(
+    request: CreatePurchaseCreditInvoiceRequest,
+) -> Result<CreatePurchaseCreditInvoiceResult, String> {
+    create_purchase_credit_invoice_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn record_damaged_inventory(
+    request: RecordDamagedInventoryRequest,
+) -> Result<DamagedInventoryDto, String> {
+    record_damaged_inventory_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_sales_invoices_archive(
+    filter: SalesArchiveFilter,
+) -> Result<SalesArchiveResponse, String> {
+    get_sales_invoices_archive_db(filter).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_sales_invoice_details(invoice_id: i32) -> Result<SalesInvoiceDetailsDto, String> {
+    get_sales_invoice_details_db(invoice_id).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_operations_logs() -> Result<OperationsLogsDto, String> {
+    get_operations_logs_db().await
+}
+
 } // mod tauri_commands
 
 #[cfg(feature = "desktop")]
@@ -306,6 +352,12 @@ pub fn run() {
             tauri_commands::delete_backup_profile,
             tauri_commands::run_profile_backup,
             tauri_commands::get_backup_logs,
+            tauri_commands::create_transport_expense,
+            tauri_commands::create_purchase_credit_invoice,
+            tauri_commands::record_damaged_inventory,
+            tauri_commands::get_sales_invoices_archive,
+            tauri_commands::get_sales_invoice_details,
+            tauri_commands::get_operations_logs,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])
@@ -545,5 +597,55 @@ mod tests {
         let (pd, pc) = validate_double_entry(&pret_lines).unwrap();
         assert_eq!(pd, dec!(1500.00));
         assert_eq!(pc, dec!(1500.00));
+    }
+
+    #[test]
+    fn test_transport_damaged_purchase_credit_and_box_units() {
+        use super::financial_validator::{
+            build_damaged_inventory_journal_lines, build_purchase_credit_journal_lines,
+            build_transport_expense_journal_lines, compute_box_deduction_units,
+            validate_double_entry, LiquidityChannel,
+        };
+
+        // 1. البيع بالصندوق مقابل القطعة
+        assert_eq!(
+            compute_box_deduction_units(dec!(2), Some("box"), dec!(12)).unwrap(),
+            dec!(24.000)
+        );
+        assert_eq!(
+            compute_box_deduction_units(dec!(3), Some("piece"), dec!(12)).unwrap(),
+            dec!(3.000)
+        );
+
+        // 2. قيد مصروف النقل النقدي
+        let trn_lines = build_transport_expense_journal_lines(
+            "TRN-1",
+            LiquidityChannel::CashDrawer,
+            dec!(250.00),
+        )
+        .unwrap();
+        let (td, tc) = validate_double_entry(&trn_lines).unwrap();
+        assert_eq!(td, dec!(250.00));
+        assert_eq!(tc, dec!(250.00));
+
+        // 3. قيد جرد التالف
+        let dmg_lines =
+            build_damaged_inventory_journal_lines("DMG-1", dec!(420.00)).unwrap();
+        let (dd, dc) = validate_double_entry(&dmg_lines).unwrap();
+        assert_eq!(dd, dec!(420.00));
+        assert_eq!(dc, dec!(420.00));
+
+        // 4. قيد فاتورة شراء آجلة مختلطة (نقدي + آجل)
+        let pur_lines = build_purchase_credit_journal_lines(
+            "PINV-1",
+            dec!(1000.00),
+            dec!(0),
+            dec!(2500.00),
+            dec!(3500.00),
+        )
+        .unwrap();
+        let (pd, pc) = validate_double_entry(&pur_lines).unwrap();
+        assert_eq!(pd, dec!(3500.00));
+        assert_eq!(pc, dec!(3500.00));
     }
 }

@@ -9,6 +9,7 @@ import {
   Database,
   DatabaseBackup,
   FilePlus2,
+  FileText,
   History,
   Lock,
   LogOut,
@@ -20,6 +21,7 @@ import {
   Shield,
   ShoppingBag,
   Sun,
+  Truck,
   Wifi,
 } from "lucide-react";
 import type {
@@ -42,6 +44,8 @@ import { CustomerDebtsScreen } from "./components/CustomerDebtsScreen";
 import { ReturnsScreen } from "./components/ReturnsScreen";
 import { BackupManagerScreen } from "./components/BackupManagerScreen";
 import { DailyClosingPrintReport } from "./components/DailyClosingPrintReport";
+import { SalesInvoicesArchiveScreen } from "./components/SalesInvoicesArchiveScreen";
+import { OperationsAndDamagedScreen } from "./components/OperationsAndDamagedScreen";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
@@ -55,9 +59,11 @@ import {
 
 export type AppSectionId =
   | "pos"
+  | "sales_archive"
   | "debts"
   | "payment_methods"
   | "returns"
+  | "operations"
   | "inventory"
   | "purchases"
   | "periodic_audit"
@@ -86,9 +92,11 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: "pos", label: "نقطة البيع (POS)", permission: "pos.sell", icon: ShoppingBag },
+  { id: "sales_archive", label: "أرشيف فواتير البيع", permission: "pos.sell", icon: FileText },
   { id: "debts", label: "الديون وسندات القبض", permission: "treasury.manage", icon: Receipt },
   { id: "payment_methods", label: "طرق الدفع والخزائن", permission: "treasury.manage", icon: CreditCard },
   { id: "returns", label: "مرتجعات البيع والشراء", permission: "pos.sell", icon: RotateCcw },
+  { id: "operations", label: "النقل والتالف والآجل", permission: "inventory.view", icon: Truck },
   { id: "inventory", label: "المخزون (الزيوت والفلاتر)", permission: "inventory.view", icon: Boxes },
   { id: "purchases", label: "فواتير المشتريات", permission: "inventory.view", icon: FilePlus2 },
   { id: "periodic_audit", label: "الجرد المستمر والدوري", permission: "inventory.view", icon: ClipboardCheck },
@@ -335,6 +343,10 @@ export function AppShell({
             />
           ) : activeSection === "payment_methods" ? (
             <PaymentMethodsPage />
+          ) : activeSection === "sales_archive" ? (
+            <SalesInvoicesArchiveScreen
+              onNavigateToReturn={() => setActiveSection("returns")}
+            />
           ) : activeSection === "debts" ? (
             <CustomerDebtsScreen
               openShift={data.openShift}
@@ -346,6 +358,13 @@ export function AppShell({
               openShift={data.openShift}
               products={data.products}
               customers={data.customers}
+              defaultWarehouseId={data.defaultWarehouseId}
+              onRefreshData={onRefreshData}
+            />
+          ) : activeSection === "operations" ? (
+            <OperationsAndDamagedScreen
+              openShift={data.openShift}
+              products={data.products}
               defaultWarehouseId={data.defaultWarehouseId}
               onRefreshData={onRefreshData}
             />

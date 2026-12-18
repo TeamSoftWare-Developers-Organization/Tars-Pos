@@ -1,8 +1,9 @@
 use crate::db::{connect_db, ensure_accounting_schema};
 use crate::financial_validator::{
     build_receipt_journal_lines, build_sales_journal_lines, classify_payment_channel,
-    parse_non_negative_decimal, parse_positive_decimal, split_payments_by_channel,
-    validate_credit_limit, validate_double_entry, JournalLineSpec, LiquidityChannel,
+    compute_box_deduction_units, parse_non_negative_decimal, parse_positive_decimal,
+    split_payments_by_channel, validate_credit_limit, validate_double_entry, JournalLineSpec,
+    LiquidityChannel,
 };
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -22,6 +23,7 @@ pub struct SaleItemInput {
     pub quantity: String,
     pub unit_price: String,
     pub discount: Option<String>,
+    pub sale_unit: Option<String>, // "piece" | "box"
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -41,6 +43,7 @@ pub struct CreateSalesInvoiceRequest {
     pub created_by_user_id: Option<i32>,
     pub discount_amount: Option<String>,
     pub tax_amount: Option<String>,
+    pub due_date: Option<String>,
     pub notes: Option<String>,
     pub items: Vec<SaleItemInput>,
     pub payments: Vec<SalePaymentInput>,
@@ -117,11 +120,15 @@ pub struct CustomerStatementEntryDto {
 pub struct PosProductDto {
     pub id: i32,
     pub sku: String,
+    pub barcode: Option<String>,
     pub name: String,
     pub product_type: String,
     pub unit: String,
     pub cost_price: String,
     pub selling_price: String,
+    pub units_per_box: String,
+    pub box_selling_price: Option<String>,
+    pub min_stock_alert: String,
     pub stock_quantity: String,
 }
 
@@ -319,6 +326,7 @@ pub async fn create_sales_invoice_db(
         product_name: String,
         product_type: String,
         quantity: Decimal,
+        stock_deduction_qty: Decimal,
         unit_cost: Decimal,
         unit_price: Decimal,
         discount: Decimal,
@@ -339,7 +347,7 @@ pub async fn create_sales_invoice_db(
 
         let prod_row = tx
             .query_opt(
-                "SELECT name, product_type::text, cost_price::text FROM products WHERE id = $1 AND is_active = true",
+                "SELECT name, product_type::text, cost_price::text, units_per_box::text FROM products WHERE id = $1 AND is_active = true",
                 &[&item.product_id],
             )
             .await
@@ -349,7 +357,11 @@ pub async fn create_sales_invoice_db(
         let product_name: String = prod_row.get(0);
         let product_type: String = prod_row.get(1);
         let cost_str: String = prod_row.get(2);
+        let units_per_box_str: String = prod_row.get(3);
         let unit_cost = Decimal::from_str(&cost_str).unwrap_or(dec!(0));
+        let units_per_box = Decimal::from_str(&units_per_box_str).unwrap_or(dec!(1));
+        let stock_deduction_qty =
+            compute_box_deduction_units(qty, item.sale_unit.as_deref(), units_per_box)?;
 
         let line_total = ((qty * unit_price) - line_discount).round_dp(2);
         if line_total <= dec!(0) {
@@ -360,13 +372,14 @@ pub async fn create_sales_invoice_db(
         }
 
         subtotal += line_total;
-        total_cost += (qty * unit_cost).round_dp(2);
+        total_cost += (stock_deduction_qty * unit_cost).round_dp(2);
 
         resolved_items.push(ResolvedItem {
             product_id: item.product_id,
             product_name,
             product_type,
             quantity: qty,
+            stock_deduction_qty,
             unit_cost,
             unit_price,
             discount: line_discount,
@@ -433,8 +446,8 @@ pub async fn create_sales_invoice_db(
     let inv_row = tx
         .query_one(
             "INSERT INTO sales_invoices
-             (invoice_number, customer_id, warehouse_id, daily_closing_id, created_by_user_id, status, subtotal, discount_amount, tax_amount, total_amount, paid_amount, remaining_amount, notes)
-             VALUES ($1, $2, $3, $4, $5, $6::text::invoice_status, $7, $8, $9, $10, $11, $12, $13)
+             (invoice_number, customer_id, warehouse_id, daily_closing_id, created_by_user_id, status, subtotal, discount_amount, tax_amount, total_amount, paid_amount, remaining_amount, due_date, notes)
+             VALUES ($1, $2, $3, $4, $5, $6::text::invoice_status, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::timestamptz, $14)
              RETURNING id",
             &[
                 &invoice_number,
@@ -449,6 +462,7 @@ pub async fn create_sales_invoice_db(
                 &total_amount,
                 &liquidity.total_paid,
                 &remaining_credit,
+                &req.due_date,
                 &req.notes,
             ],
         )
@@ -495,12 +509,12 @@ pub async fn create_sales_invoice_db(
             let stock_id: i32 = stock_row.get(0);
             let qty_str: String = stock_row.get(1);
             let current_qty = Decimal::from_str(&qty_str).unwrap_or(dec!(0));
-            let new_qty = (current_qty - item.quantity).round_dp(3);
+            let new_qty = (current_qty - item.stock_deduction_qty).round_dp(3);
 
             if new_qty < dec!(0) {
                 return Err(format!(
                     "الرصيد غير كافٍ للصنف '{}': المتاح ({}) والمطلوب ({}).",
-                    item.product_name, current_qty, item.quantity
+                    item.product_name, current_qty, item.stock_deduction_qty
                 ));
             }
 
@@ -511,7 +525,7 @@ pub async fn create_sales_invoice_db(
             .await
             .map_err(|e| format!("فشل تحديث رصيد المخزون: {}", e))?;
 
-            let qty_change = -item.quantity;
+            let qty_change = -item.stock_deduction_qty;
             tx.execute(
                 "INSERT INTO stock_movements
                  (warehouse_id, product_id, movement_type, quantity_change, quantity_after, reference_type, reference_id, notes, created_by_user_id)
@@ -976,8 +990,10 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
 
     let prod_rows = client
         .query(
-            "SELECT p.id, p.sku, p.name, p.product_type::text, p.unit,
+            "SELECT p.id, p.sku, p.barcode, p.name, p.product_type::text, p.unit,
                     p.cost_price::text, p.selling_price::text,
+                    p.units_per_box::text, p.box_selling_price::text,
+                    p.min_stock_alert::text,
                     COALESCE(ws.quantity, 0)::text AS stock_qty
              FROM products p
              LEFT JOIN warehouse_stock ws ON ws.product_id = p.id AND ws.warehouse_id = $1
@@ -993,12 +1009,16 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
         .map(|row| PosProductDto {
             id: row.get(0),
             sku: row.get(1),
-            name: row.get(2),
-            product_type: row.get(3),
-            unit: row.get(4),
-            cost_price: row.get(5),
-            selling_price: row.get(6),
-            stock_quantity: row.get(7),
+            barcode: row.get(2),
+            name: row.get(3),
+            product_type: row.get(4),
+            unit: row.get(5),
+            cost_price: row.get(6),
+            selling_price: row.get(7),
+            units_per_box: row.get(8),
+            box_selling_price: row.get(9),
+            min_stock_alert: row.get(10),
+            stock_quantity: row.get(11),
         })
         .collect();
 

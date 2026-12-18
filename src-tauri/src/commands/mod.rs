@@ -5,6 +5,7 @@ pub mod backup_and_ai;
 pub mod backup_crypto;
 pub mod daily_closing;
 pub mod invoice_audit;
+pub mod operations;
 pub mod printer;
 pub mod returns;
 pub mod sales_and_receipts;

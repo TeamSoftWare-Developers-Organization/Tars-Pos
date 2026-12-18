@@ -80,7 +80,11 @@ export const DailyClosingPrintReport: React.FC<DailyClosingPrintReportProps> = (
             <span className="font-semibold">{summary.salesReturnsCash} ج.م</span>
           </div>
           <div className="flex justify-between">
-            <span>- مصروفات كاش:</span>
+            <span>- مصروفات النقل النقدية:</span>
+            <span className="font-semibold">{summary.transportExpensesCash} ج.م</span>
+          </div>
+          <div className="flex justify-between">
+            <span>- مصروفات كاش أخرى:</span>
             <span className="font-semibold">{summary.cashExpensesOutflow} ج.م</span>
           </div>
           <div className="flex justify-between border-t border-slate-300 pt-1.5 font-extrabold">

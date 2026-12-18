@@ -130,6 +130,8 @@ async function seed() {
         { code: "4010", name: "إيرادات المبيعات", accountType: "revenue", isActive: true },
         { code: "4020", name: "مردودات المبيعات", accountType: "revenue", isActive: true },
         { code: "5010", name: "تكلفة البضاعة المباعة", accountType: "expense", isActive: true },
+        { code: "5020", name: "مصروفات النقل والشحن", accountType: "expense", isActive: true },
+        { code: "5030", name: "خسائر تالف المخزون", accountType: "expense", isActive: true },
       ])
       .onConflictDoNothing({ target: accounts.code });
 

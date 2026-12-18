@@ -11,6 +11,8 @@ pub const ACCOUNT_SUPPLIERS: &str = "2010";
 pub const ACCOUNT_SALES_REVENUE: &str = "4010";
 pub const ACCOUNT_SALES_RETURNS: &str = "4020";
 pub const ACCOUNT_COGS: &str = "5010";
+pub const ACCOUNT_TRANSPORT_EXPENSE: &str = "5020";
+pub const ACCOUNT_DAMAGED_LOSS: &str = "5030";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiquidityChannel {
@@ -438,4 +440,127 @@ pub fn build_purchase_return_journal_lines(
             description: Some(format!("خصم مخزون مرتجع مشتريات {}", return_number)),
         },
     ])
+}
+
+/// حساب عدد القطع المخصومة من المخزون عند البيع بالقطعة أو بالصندوق/الكرتون
+pub fn compute_box_deduction_units(
+    quantity: Decimal,
+    sale_unit: Option<&str>,
+    units_per_box: Decimal,
+) -> Result<Decimal, String> {
+    if quantity <= dec!(0) {
+        return Err("الكمية يجب أن تكون أكبر من الصفر.".to_string());
+    }
+    let unit = sale_unit.unwrap_or("piece").trim();
+    match unit {
+        "piece" => Ok(quantity.round_dp(3)),
+        "box" => {
+            if units_per_box <= dec!(0) {
+                return Err("معامل التحويل (units_per_box) يجب أن يكون أكبر من الصفر.".to_string());
+            }
+            Ok((quantity * units_per_box).round_dp(3))
+        }
+        other => Err(format!("وحدة بيع غير مدعومة: '{}'", other)),
+    }
+}
+
+/// بناء سطور القيد المزدوج لمصروفات النقل والشحن
+pub fn build_transport_expense_journal_lines(
+    expense_number: &str,
+    channel: LiquidityChannel,
+    amount: Decimal,
+) -> Result<Vec<JournalLineSpec>, String> {
+    let amt = amount.round_dp(2);
+    if amt <= dec!(0) {
+        return Err("قيمة مصروف النقل يجب أن تكون أكبر من الصفر.".to_string());
+    }
+    let credit_account = match channel {
+        LiquidityChannel::CashDrawer => ACCOUNT_CASH_BOX,
+        LiquidityChannel::BankTransfer | LiquidityChannel::Card => ACCOUNT_BANK,
+    };
+    Ok(vec![
+        JournalLineSpec {
+            account_code: ACCOUNT_TRANSPORT_EXPENSE.to_string(),
+            debit: amt,
+            credit: dec!(0),
+            description: Some(format!("مصروف نقل وشحن {}", expense_number)),
+        },
+        JournalLineSpec {
+            account_code: credit_account.to_string(),
+            debit: dec!(0),
+            credit: amt,
+            description: Some(format!("سداد مصروف نقل {}", expense_number)),
+        },
+    ])
+}
+
+/// بناء سطور القيد المزدوج لجرد التالف (Write-off)
+pub fn build_damaged_inventory_journal_lines(
+    record_number: &str,
+    total_loss: Decimal,
+) -> Result<Vec<JournalLineSpec>, String> {
+    let loss = total_loss.round_dp(2);
+    if loss <= dec!(0) {
+        return Err("قيمة التالف يجب أن تكون أكبر من الصفر.".to_string());
+    }
+    Ok(vec![
+        JournalLineSpec {
+            account_code: ACCOUNT_DAMAGED_LOSS.to_string(),
+            debit: loss,
+            credit: dec!(0),
+            description: Some(format!("خسائر تالف مخزون {}", record_number)),
+        },
+        JournalLineSpec {
+            account_code: ACCOUNT_INVENTORY.to_string(),
+            debit: dec!(0),
+            credit: loss,
+            description: Some(format!("تخفيض مخزون تالف {}", record_number)),
+        },
+    ])
+}
+
+/// بناء سطور القيد المزدوج لفاتورة شراء/توريد (كاش / تحويل / آجل)
+pub fn build_purchase_credit_journal_lines(
+    invoice_number: &str,
+    cash_paid: Decimal,
+    bank_paid: Decimal,
+    credit_amount: Decimal,
+    total_amount: Decimal,
+) -> Result<Vec<JournalLineSpec>, String> {
+    let total = total_amount.round_dp(2);
+    if total <= dec!(0) {
+        return Err("إجمالي فاتورة الشراء يجب أن يكون أكبر من الصفر.".to_string());
+    }
+    let mut lines = vec![JournalLineSpec {
+        account_code: ACCOUNT_INVENTORY.to_string(),
+        debit: total,
+        credit: dec!(0),
+        description: Some(format!("توريد مخزون فاتورة شراء {}", invoice_number)),
+    }];
+
+    if cash_paid > dec!(0) {
+        lines.push(JournalLineSpec {
+            account_code: ACCOUNT_CASH_BOX.to_string(),
+            debit: dec!(0),
+            credit: cash_paid.round_dp(2),
+            description: Some(format!("سداد نقدي فاتورة شراء {}", invoice_number)),
+        });
+    }
+    if bank_paid > dec!(0) {
+        lines.push(JournalLineSpec {
+            account_code: ACCOUNT_BANK.to_string(),
+            debit: dec!(0),
+            credit: bank_paid.round_dp(2),
+            description: Some(format!("سداد بنكي فاتورة شراء {}", invoice_number)),
+        });
+    }
+    if credit_amount > dec!(0) {
+        lines.push(JournalLineSpec {
+            account_code: ACCOUNT_SUPPLIERS.to_string(),
+            debit: dec!(0),
+            credit: credit_amount.round_dp(2),
+            description: Some(format!("ذمم موردين آجل فاتورة شراء {}", invoice_number)),
+        });
+    }
+    Ok(lines)
 }

@@ -54,6 +54,7 @@ export const stockMovementTypeEnum = pgEnum("stock_movement_type", [
   "return_out", // مرتجع مشتريات (خروج من المخزن)
   "adjustment", // تسوية جردية
   "transfer",   // تحويل مخزني
+  "damaged",    // تالف / إعدام مخزني
 ]);
 
 export const shiftStatusEnum = pgEnum("shift_status", [
@@ -211,10 +212,12 @@ export const products = pgTable(
     compatibleVehicles: jsonb("compatible_vehicles").$type<string[]>().default([]), // الموديلات المتوافقة
     unit: varchar("unit", { length: 30 }).default("piece").notNull(), // piece, liter, carton, set
 
-    // التسعير والحدود
+    // التسعير والحدود ووحدات الصندوق
     costPrice: numeric("cost_price", { precision: 12, scale: 2 }).default("0.00").notNull(),
     sellingPrice: numeric("selling_price", { precision: 12, scale: 2 }).default("0.00").notNull(),
     wholesalePrice: numeric("wholesale_price", { precision: 12, scale: 2 }),
+    unitsPerBox: numeric("units_per_box", { precision: 12, scale: 3 }).default("1.000").notNull(),
+    boxSellingPrice: numeric("box_selling_price", { precision: 12, scale: 2 }),
     minStockAlert: numeric("min_stock_alert", { precision: 12, scale: 2 }).default("5.00").notNull(),
 
     isActive: boolean("is_active").default(true).notNull(),
@@ -297,6 +300,7 @@ export const salesInvoices = pgTable(
     totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
     paidAmount: numeric("paid_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
     remainingAmount: numeric("remaining_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+    dueDate: timestamp("due_date", { withTimezone: true }),
 
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -351,6 +355,7 @@ export const purchaseInvoices = pgTable("purchase_invoices", {
   totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
   paidAmount: numeric("paid_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
   remainingAmount: numeric("remaining_amount", { precision: 14, scale: 2 }).default("0.00").notNull(),
+  dueDate: timestamp("due_date", { withTimezone: true }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -580,6 +585,65 @@ export const stockMovements = pgTable(
   },
   (table) => [
     index("idx_stock_movements_product_date").on(table.productId, table.createdAt),
+  ]
+);
+
+// ==========================================
+// 6.2 مصروفات النقل وجرد التالف
+// ==========================================
+
+export const transportExpenses = pgTable(
+  "transport_expenses",
+  {
+    id: serial("id").primaryKey(),
+    expenseNumber: varchar("expense_number", { length: 50 }).notNull().unique(),
+    dailyClosingId: integer("daily_closing_id").references(() => dailyClosings.id, {
+      onDelete: "restrict",
+    }),
+    purchaseInvoiceId: integer("purchase_invoice_id").references(
+      () => purchaseInvoices.id,
+      { onDelete: "set null" }
+    ),
+    paymentMethodId: integer("payment_method_id")
+      .references(() => paymentMethods.id, { onDelete: "restrict" })
+      .notNull(),
+    treasuryAccountId: integer("treasury_account_id")
+      .references(() => treasuryAccounts.id, { onDelete: "restrict" })
+      .notNull(),
+    paymentMethodCode: varchar("payment_method_code", { length: 30 }).notNull(), // cash | bank_transfer
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    carrierName: varchar("carrier_name", { length: 150 }),
+    referenceNumber: varchar("reference_number", { length: 120 }),
+    notes: text("notes"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_transport_expenses_shift").on(table.dailyClosingId),
+  ]
+);
+
+export const damagedInventory = pgTable(
+  "damaged_inventory",
+  {
+    id: serial("id").primaryKey(),
+    recordNumber: varchar("record_number", { length: 50 }).notNull().unique(),
+    warehouseId: integer("warehouse_id")
+      .references(() => warehouses.id, { onDelete: "restrict" })
+      .notNull(),
+    productId: integer("product_id")
+      .references(() => products.id, { onDelete: "restrict" })
+      .notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 3 }).notNull(),
+    unitCost: numeric("unit_cost", { precision: 12, scale: 2 }).notNull(),
+    totalLoss: numeric("total_loss", { precision: 14, scale: 2 }).notNull(),
+    reason: text("reason").notNull(),
+    damagedAt: timestamp("damaged_at", { withTimezone: true }).defaultNow().notNull(),
+    createdByUserId: integer("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_damaged_inventory_product").on(table.productId, table.damagedAt),
   ]
 );
 
