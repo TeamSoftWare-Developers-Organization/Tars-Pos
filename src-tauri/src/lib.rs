@@ -47,6 +47,7 @@ use commands::sales_and_receipts::{
     CreateSalesInvoiceResult, CustomerDebtDto, CustomerStatementEntryDto, OpenShiftDto,
     PosBootstrapData,
 };
+use commands::updater::UpdateCheckResult;
 
 // ==========================================
 // أوامر Tauri الرسمية (تُفعّل مع feature = "desktop")
@@ -280,6 +281,43 @@ pub async fn get_operations_logs() -> Result<OperationsLogsDto, String> {
     get_operations_logs_db().await
 }
 
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
+    commands::updater::check_for_updates_impl(&app).await
+}
+
+#[cfg(not(feature = "desktop"))]
+pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    commands::updater::check_for_updates_stub().await
+}
+
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: tauri::AppHandle,
+    auto_restart: Option<bool>,
+) -> Result<String, String> {
+    commands::updater::download_and_install_update_impl(&app, auto_restart.unwrap_or(false)).await
+}
+
+#[cfg(not(feature = "desktop"))]
+pub async fn download_and_install_update(auto_restart: Option<bool>) -> Result<String, String> {
+    let _ = auto_restart;
+    Err("التحديث التلقائي متاح فقط داخل تطبيق سطح المكتب Tauri.".to_string())
+}
+
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    app.restart();
+}
+
+#[cfg(not(feature = "desktop"))]
+pub async fn restart_app() -> Result<(), String> {
+    Err("إعادة التشغيل متاحة فقط داخل تطبيق سطح المكتب Tauri.".to_string())
+}
+
 } // mod tauri_commands
 
 #[cfg(feature = "desktop")]
@@ -292,6 +330,8 @@ pub fn run() {
     use tauri::Manager;
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(PgRuntimeState {
             config: Mutex::new(EmbeddedPgConfig::default()),
         })
@@ -358,6 +398,9 @@ pub fn run() {
             tauri_commands::get_sales_invoices_archive,
             tauri_commands::get_sales_invoice_details,
             tauri_commands::get_operations_logs,
+            tauri_commands::check_for_updates,
+            tauri_commands::download_and_install_update,
+            tauri_commands::restart_app,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])

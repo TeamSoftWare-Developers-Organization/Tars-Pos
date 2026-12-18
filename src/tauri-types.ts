@@ -478,6 +478,22 @@ export interface OperationsLogsDto {
   damagedRecords: DamagedInventoryDto[];
 }
 
+export interface UpdateCheckResult {
+  currentVersion: string;
+  updateAvailable: boolean;
+  latestVersion: string | null;
+  date: string | null;
+  notes: string | null;
+  repoUrl: string;
+}
+
+export interface UpdateProgressPayload {
+  stage: "checking" | "downloading" | "installing" | "completed" | string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+}
+
 export interface RunAiEngineRequest {
   task?: "full_analysis" | "reorder_forecast" | "margin_audit" | "anomaly_detection";
   pythonBin?: string;

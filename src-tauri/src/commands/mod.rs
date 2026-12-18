@@ -9,3 +9,4 @@ pub mod operations;
 pub mod printer;
 pub mod returns;
 pub mod sales_and_receipts;
+pub mod updater;

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type {
   BackupLogDto,
   BackupProfileDto,
@@ -28,6 +29,8 @@ import type {
   SalesInvoiceDetailsDto,
   SaveBackupProfileRequest,
   TransportExpenseDto,
+  UpdateCheckResult,
+  UpdateProgressPayload,
 } from "../tauri-types";
 
 const isTauriRuntime = () =>
@@ -679,4 +682,47 @@ export async function getOperationsLogs(): Promise<OperationsLogsDto> {
     transportExpenses: [...mockTransportExpenses],
     damagedRecords: [...mockDamagedRecords],
   };
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateCheckResult>("check_for_updates");
+  }
+  return {
+    currentVersion: "0.1.0",
+    updateAvailable: false,
+    latestVersion: null,
+    date: null,
+    notes: null,
+    repoUrl: "https://github.com/TeamSoftWare-Developers-Organization/Tars-Pos/releases",
+  };
+}
+
+export async function downloadAndInstallUpdate(
+  autoRestart = false
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("download_and_install_update", {
+      autoRestart,
+    });
+  }
+  throw new Error("تثبيت التحديثات التلقائي متاح فقط داخل تطبيق سطح المكتب Tauri.");
+}
+
+export async function restartApp(): Promise<void> {
+  if (isTauriRuntime()) {
+    return invoke<void>("restart_app");
+  }
+  window.location.reload();
+}
+
+export async function onUpdateProgress(
+  handler: (payload: UpdateProgressPayload) => void
+): Promise<() => void> {
+  if (isTauriRuntime()) {
+    return listen<UpdateProgressPayload>("updater://progress", (event) => {
+      handler(event.payload);
+    });
+  }
+  return () => {};
 }

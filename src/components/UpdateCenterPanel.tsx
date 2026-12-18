@@ -1,0 +1,277 @@
+import React, { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  DownloadCloud,
+  Github,
+  RefreshCw,
+  RotateCw,
+  ShieldAlert,
+} from "lucide-react";
+import type {
+  OpenShiftDto,
+  UpdateCheckResult,
+  UpdateProgressPayload,
+} from "../tauri-types";
+import {
+  checkForUpdates,
+  downloadAndInstallUpdate,
+  onUpdateProgress,
+  restartApp,
+} from "../services/tauriApi";
+
+interface UpdateCenterPanelProps {
+  openShift?: OpenShiftDto | null;
+}
+
+export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
+  openShift,
+}) => {
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installedReady, setInstalledReady] = useState(false);
+  const [autoRestart, setAutoRestart] = useState(true);
+  const [confirmOpenShiftRestart, setConfirmOpenShiftRestart] = useState(false);
+  const [checkResult, setCheckResult] = useState<UpdateCheckResult | null>(
+    null
+  );
+  const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const hasOpenShift = openShift?.status === "open";
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    onUpdateProgress((payload) => {
+      setProgress(payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    setChecking(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await checkForUpdates();
+      setCheckResult(res);
+      if (!res.updateAvailable) {
+        setStatusMessage(
+          `أنت تستخدم أحدث إصدار متاح (${res.currentVersion}).`
+        );
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (hasOpenShift && !confirmOpenShiftRestart) {
+      setErrorMessage(
+        "توجد وردية مفتوحة حالياً. يرجى تأكيد الإقرار قبل التثبيت وإعادة التشغيل لتجنب فقدان أي إدخال غير محفوظ."
+      );
+      return;
+    }
+
+    setInstalling(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const msg = await downloadAndInstallUpdate(autoRestart);
+      setStatusMessage(msg);
+      setInstalledReady(true);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const handleManualRestart = async () => {
+    if (hasOpenShift && !confirmOpenShiftRestart) {
+      setErrorMessage(
+        "توجد وردية مفتوحة حالياً. يرجى تأكيد الإقرار قبل إعادة التشغيل."
+      );
+      return;
+    }
+    try {
+      await restartApp();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="space-y-5" dir="rtl">
+      {/* Header & Current Version */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+            <Github className="h-6 w-6" />
+          </div>
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              مركز التحديثات (Update Center)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              المصدر: GitHub Releases (TeamSoftWare-Developers-Organization/Tars-Pos) • الإصدار الحالي:{" "}
+              <strong className="font-mono text-slate-800 dark:text-slate-200">
+                v{checkResult?.currentVersion ?? "0.1.0"}
+              </strong>
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={checking || installing}
+          onClick={handleCheckUpdates}
+          className="flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-3.5 text-sm font-bold text-white shadow transition hover:bg-amber-700 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
+          <span>{checking ? "جاري الفحص..." : "فحص التحديثات الآن"}</span>
+        </button>
+      </div>
+
+      {/* Open Shift Guard Warning */}
+      {hasOpenShift && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-2">
+              <p className="font-bold">
+                تنبيه حماية الوردية: توجد وردية مفتوحة حالياً (#{openShift?.id})
+              </p>
+              <p className="text-xs">
+                يُنصح بإغلاق الوردية أو التأكد من حفظ جميع الفواتير وسندات القبض قبل تثبيت التحديث وإعادة تشغيل التطبيق لتفادي فقدان أي إدخال غير محفوظ.
+              </p>
+              <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={confirmOpenShiftRestart}
+                  onChange={(e) => setConfirmOpenShiftRestart(e.target.checked)}
+                  className="h-4 w-4 accent-amber-600"
+                />
+                <span>
+                  أقرّ بأنني حفظت جميع العمليات المالية وأوافق على إعادة تشغيل التطبيق عند التحديث
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {statusMessage && (
+        <div className="flex items-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <CheckCircle2 className="h-5 w-5 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+          <AlertTriangle className="h-5 w-5 shrink-0" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* Available Update Details */}
+      {checkResult?.updateAvailable && (
+        <div className="space-y-4 rounded-2xl border border-sky-200 bg-white p-6 shadow-sm dark:border-sky-900/60 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+            <div>
+              <span className="rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                تحديث جديد متاح
+              </span>
+              <h4 className="mt-2 text-xl font-extrabold text-slate-900 dark:text-white">
+                الإصدار v{checkResult.latestVersion}
+              </h4>
+              {checkResult.date && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  تاريخ الإصدار: {checkResult.date}
+                </p>
+              )}
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-800">
+              <input
+                type="checkbox"
+                checked={autoRestart}
+                onChange={(e) => setAutoRestart(e.target.checked)}
+                className="h-4 w-4 accent-sky-600"
+              />
+              <span>إعادة التشغيل التلقائي بعد التثبيت</span>
+            </label>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+            <p className="mb-1 text-xs font-bold text-slate-500 dark:text-slate-400">
+              ملاحظات الإصدار (Release Notes):
+            </p>
+            <p className="whitespace-pre-wrap leading-relaxed">
+              {checkResult.notes || "تحسينات عامة وإصلاحات في الأداء والاستقرار."}
+            </p>
+          </div>
+
+          {/* Progress Bar */}
+          {progress && (installing || progress.stage === "completed") && (
+            <div className="space-y-2">
+              <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+                <span>
+                  {progress.stage === "downloading"
+                    ? "جاري تحميل التحديث..."
+                    : progress.stage === "installing"
+                      ? "جاري تثبيت التحديث..."
+                      : "اكتمل التثبيت"}
+                </span>
+                <span>{progress.percent.toFixed(0)}%</span>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-sky-600 transition-all"
+                  style={{ width: `${Math.min(100, progress.percent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-3 pt-2">
+            {!installedReady ? (
+              <button
+                type="button"
+                disabled={installing}
+                onClick={handleInstallUpdate}
+                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <DownloadCloud className="h-5 w-5" />
+                <span>
+                  {installing
+                    ? "جاري التحميل والتثبيت..."
+                    : autoRestart
+                      ? "تثبيت وإعادة التشغيل"
+                      : "تحميل وتثبيت التحديث"}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleManualRestart}
+                className="flex items-center gap-2 rounded-xl bg-sky-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-sky-700"
+              >
+                <RotateCw className="h-5 w-5" />
+                <span>إعادة تشغيل التطبيق الآن</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

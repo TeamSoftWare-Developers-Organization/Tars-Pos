@@ -4,6 +4,8 @@
   "description": "Default capabilities for Tars POS desktop app",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

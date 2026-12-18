@@ -434,6 +434,7 @@ export function AppShell({
           ) : activeSection === "settings" ? (
             <SystemSettingsPage
               initialSettings={liveSettings}
+              openShift={data.openShift}
               onSettingsUpdated={(updated) => setLiveSettings(updated)}
             />
           ) : (

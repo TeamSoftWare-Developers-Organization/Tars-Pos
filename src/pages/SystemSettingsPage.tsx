@@ -1,21 +1,34 @@
 import React, { useState } from "react";
-import { CheckCircle2, FolderCog, Percent, Save, Store } from "lucide-react";
+import {
+  CheckCircle2,
+  DownloadCloud,
+  FolderCog,
+  Percent,
+  Save,
+  Settings,
+  Store,
+} from "lucide-react";
+import type { OpenShiftDto } from "../tauri-types";
 import {
   DEFAULT_SYSTEM_SETTINGS,
   type TarsSystemSettings,
 } from "../services/settings.service";
+import { UpdateCenterPanel } from "../components/UpdateCenterPanel";
 
 interface SystemSettingsPageProps {
   initialSettings?: TarsSystemSettings;
+  openShift?: OpenShiftDto | null;
   onSaveSettings?: (settings: TarsSystemSettings) => Promise<TarsSystemSettings>;
   onSettingsUpdated?: (settings: TarsSystemSettings) => void;
 }
 
 export function SystemSettingsPage({
   initialSettings = DEFAULT_SYSTEM_SETTINGS,
+  openShift,
   onSaveSettings,
   onSettingsUpdated,
 }: SystemSettingsPageProps) {
+  const [activeTab, setActiveTab] = useState<"general" | "updates">("general");
   const [shopName, setShopName] = useState(initialSettings.shopName);
   const [backupDir, setBackupDir] = useState(initialSettings.backupDir);
   const [targetMargin, setTargetMargin] = useState(
@@ -56,15 +69,49 @@ export function SystemSettingsPage({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6" dir="rtl">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
-          إعدادات النظام (Tars POS)
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          تُحفظ الإعدادات في جدول system_settings وتنعكس مباشرةً على تدقيق Rust، محرك Python (30%)، وواجهة المبيعات.
-        </p>
+    <div className="space-y-6" dir="rtl">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+            إعدادات النظام (Tars POS)
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            تُحفظ الإعدادات في جدول system_settings وتنعكس مباشرةً على تدقيق Rust، محرك Python (30%)، وواجهة المبيعات.
+          </p>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("general")}
+            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition ${
+              activeTab === "general"
+                ? "bg-amber-600 text-white shadow"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>الإعدادات العامة</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("updates")}
+            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition ${
+              activeTab === "updates"
+                ? "bg-amber-600 text-white shadow"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+            }`}
+          >
+            <DownloadCloud className="h-4 w-4" />
+            <span>مركز التحديثات</span>
+          </button>
+        </div>
       </div>
+
+      {activeTab === "updates" ? (
+        <UpdateCenterPanel openShift={openShift} />
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-6">
 
       {statusMsg && (
         <div className="flex items-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
@@ -166,7 +213,9 @@ export function SystemSettingsPage({
           <span>{saving ? "جاري الحفظ..." : "حفظ الإعدادات وتطبيقها فوراً"}</span>
         </button>
       </div>
-    </form>
+        </form>
+      )}
+    </div>
   );
 }
 
