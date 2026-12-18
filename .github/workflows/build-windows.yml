@@ -120,12 +120,13 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           args: --features desktop
           tagName: v__VERSION__
           releaseName: "Tars POS v__VERSION__ (Windows)"
-          releaseBody: "نسخة Windows المحمولة الكاملة من Tars POS (تشمل PostgreSQL المدمج ومحرك AI المحلي)."
-          releaseDraft: true
+          releaseBody: "نسخة Windows المحمولة الكاملة من Tars POS (تشمل PostgreSQL المدمج ومحرك AI المحلي والتحديث التلقائي)."
+          releaseDraft: false
           prerelease: false
 
       - name: Upload Windows installer artifacts
