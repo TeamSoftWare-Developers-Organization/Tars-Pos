@@ -88,6 +88,18 @@ pub fn default_pg_data_dir() -> PathBuf {
     PathBuf::from("./pg-data")
 }
 
+/// إزالة البادئة \\?\ على Windows لأن initdb.exe وpg_ctl.exe يفشلان عند تحويلها إلى //?/
+fn strip_windows_verbatim_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = p.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    p
+}
+
 /// حل مسار مجلد الثنائيات (bin) من resource_dir أو من مجلد التطوير المحلي
 pub fn resolve_pg_bin_dir(resource_dir: Option<&Path>) -> PathBuf {
     if let Some(res) = resource_dir {
@@ -98,7 +110,7 @@ pub fn resolve_pg_bin_dir(resource_dir: Option<&Path>) -> PathBuf {
         ];
         for c in candidates {
             if c.exists() {
-                return c;
+                return strip_windows_verbatim_prefix(c);
             }
         }
     }
