@@ -2,8 +2,22 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+static LAST_PG_DIAGNOSTIC: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+pub fn set_last_pg_diagnostic(msg: String) {
+    let lock = LAST_PG_DIAGNOSTIC.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(msg);
+    }
+}
+
+pub fn get_last_pg_diagnostic() -> Option<String> {
+    let lock = LAST_PG_DIAGNOSTIC.get_or_init(|| Mutex::new(None));
+    lock.lock().ok().and_then(|g| g.clone())
+}
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -279,12 +293,40 @@ pub fn ensure_database_and_migrations(
 
 /// تشغيل خادم PostgreSQL المدمج عند الإقلاع إذا لم يكن هناك خادم نشط مسبقاً على نفس المنفذ
 pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
+    append_startup_log(
+        &cfg.data_dir,
+        &format!(
+            "[startup] bin_dir={} (exists={}) | data_dir={} | host={}:{}",
+            cfg.bin_dir.display(),
+            cfg.bin_dir.exists(),
+            cfg.data_dir.display(),
+            cfg.host,
+            cfg.port
+        ),
+    );
+
     if is_ready(cfg) {
-        // يوجد خادم PostgreSQL يعمل بالفعل (مثلاً خدمة نظام على Fedora أو مثيل خارجي)
+        append_startup_log(
+            &cfg.data_dir,
+            "[startup] PostgreSQL already listening on configured host:port (external/existing instance).",
+        );
         return Ok(false);
     }
 
-    ensure_pg_data_initialized(cfg)?;
+    if !cfg.bin_dir.exists() {
+        let msg = format!(
+            "مجلد ثنائيات PostgreSQL المدمج غير موجود في '{}'",
+            cfg.bin_dir.display()
+        );
+        append_startup_log(&cfg.data_dir, &format!("[startup ERROR] {}", msg));
+        set_last_pg_diagnostic(msg.clone());
+        return Err(msg);
+    }
+
+    if let Err(e) = ensure_pg_data_initialized(cfg) {
+        set_last_pg_diagnostic(e.clone());
+        return Err(e);
+    }
 
     // تنظيف آمن لملف postmaster.pid العالق بعد إغلاق مفاجئ (طالما الخادم غير نشط)
     let pid_file = cfg.data_dir.join("postmaster.pid");

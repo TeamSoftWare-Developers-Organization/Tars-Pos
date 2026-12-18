@@ -10,7 +10,24 @@ pub async fn connect_db() -> Result<Client, String> {
 
     let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
         .await
-        .map_err(|e| format!("فشل الاتصال بقاعدة بيانات tars_pos_db: {}", e))?;
+        .map_err(|e| {
+            let detail = if let Some(db_err) = e.as_db_error() {
+                format!(
+                    "{} (SQLSTATE {}: {})",
+                    db_err.message(),
+                    db_err.code().code(),
+                    db_err.detail().unwrap_or("بدون تفاصيل إضافية")
+                )
+            } else if let Some(src) = std::error::Error::source(&e) {
+                format!("{} — {}", e, src)
+            } else {
+                e.to_string()
+            };
+            let diag = crate::embedded_pg::get_last_pg_diagnostic()
+                .map(|d| format!(" | تشخيص المدمج: {}", d))
+                .unwrap_or_default();
+            format!("فشل الاتصال بقاعدة بيانات tars_pos_db: {}{}", detail, diag)
+        })?;
 
     tokio::spawn(async move {
         if let Err(e) = connection.await {
