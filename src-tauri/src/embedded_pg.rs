@@ -103,6 +103,143 @@ pub fn is_ready(cfg: &EmbeddedPgConfig) -> bool {
         .unwrap_or(false)
 }
 
+/// تهيئة مجلد بيانات PostgreSQL تلقائياً عند أول تشغيل (initdb)
+fn ensure_pg_data_initialized(cfg: &EmbeddedPgConfig) -> Result<(), String> {
+    if cfg.data_dir.join("PG_VERSION").exists() {
+        return Ok(());
+    }
+
+    std::fs::create_dir_all(&cfg.data_dir).map_err(|e| {
+        format!(
+            "تعذر إنشاء مجلد بيانات PostgreSQL '{}': {}",
+            cfg.data_dir.display(),
+            e
+        )
+    })?;
+
+    let initdb = pg_binary(&cfg.bin_dir, "initdb");
+    let output = Command::new(&initdb)
+        .arg("-D")
+        .arg(&cfg.data_dir)
+        .arg("-U")
+        .arg("tars_user")
+        .arg("-E")
+        .arg("UTF8")
+        .arg("--auth=trust")
+        .output()
+        .map_err(|e| format!("تعذر تشغيل initdb من '{}': {}", initdb.display(), e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("فشل تهيئة قاعدة البيانات (initdb): {}", stderr));
+    }
+
+    Ok(())
+}
+
+/// إنشاء قاعدة البيانات tars_pos_db وتطبيق ملفات الهجرة SQL تلقائياً إن لم تكن موجودة
+pub fn ensure_database_and_migrations(
+    cfg: &EmbeddedPgConfig,
+    resource_dir: Option<&Path>,
+) -> Result<(), String> {
+    let psql = pg_binary(&cfg.bin_dir, "psql");
+
+    // 1. ضبط كلمة المرور والتأكد من وجود قاعدة البيانات tars_pos_db
+    let _ = Command::new(&psql)
+        .args([
+            "-h",
+            &cfg.host,
+            "-p",
+            &cfg.port.to_string(),
+            "-U",
+            "tars_user",
+            "-d",
+            "postgres",
+            "-c",
+            "ALTER USER tars_user WITH PASSWORD 'strong_password';",
+        ])
+        .output();
+
+    let check_db = Command::new(&psql)
+        .args([
+            "-h",
+            &cfg.host,
+            "-p",
+            &cfg.port.to_string(),
+            "-U",
+            "tars_user",
+            "-d",
+            "postgres",
+            "-tAc",
+            "SELECT 1 FROM pg_database WHERE datname = 'tars_pos_db'",
+        ])
+        .output()
+        .map_err(|e| format!("تعذر فحص قاعدة البيانات عبر psql: {}", e))?;
+
+    let exists = String::from_utf8_lossy(&check_db.stdout).trim() == "1";
+    if !exists {
+        let create_out = Command::new(&psql)
+            .args([
+                "-h",
+                &cfg.host,
+                "-p",
+                &cfg.port.to_string(),
+                "-U",
+                "tars_user",
+                "-d",
+                "postgres",
+                "-c",
+                "CREATE DATABASE tars_pos_db OWNER tars_user;",
+            ])
+            .output()
+            .map_err(|e| format!("تعذر إنشاء قاعدة البيانات tars_pos_db: {}", e))?;
+
+        if !create_out.status.success() {
+            let stderr = String::from_utf8_lossy(&create_out.stderr).trim().to_string();
+            return Err(format!("فشل إنشاء قاعدة البيانات tars_pos_db: {}", stderr));
+        }
+
+        // 2. تطبيق جميع ملفات الهجرة (*.sql) بالترتيب
+        let mut migration_dirs: Vec<PathBuf> = Vec::new();
+        if let Some(res) = resource_dir {
+            migration_dirs.push(res.join("drizzle").join("migrations"));
+            migration_dirs.push(res.join("_up_").join("drizzle").join("migrations"));
+            migration_dirs.push(res.join("migrations"));
+        }
+        migration_dirs.push(PathBuf::from("./drizzle/migrations"));
+        migration_dirs.push(PathBuf::from("../drizzle/migrations"));
+
+        if let Some(mig_dir) = migration_dirs.into_iter().find(|d| d.exists() && d.is_dir()) {
+            if let Ok(entries) = std::fs::read_dir(&mig_dir) {
+                let mut sql_files: Vec<PathBuf> = entries
+                    .filter_map(|e| e.ok().map(|x| x.path()))
+                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
+                    .collect();
+                sql_files.sort();
+
+                for sql_file in sql_files {
+                    let _ = Command::new(&psql)
+                        .args([
+                            "-h",
+                            &cfg.host,
+                            "-p",
+                            &cfg.port.to_string(),
+                            "-U",
+                            "tars_user",
+                            "-d",
+                            "tars_pos_db",
+                            "-f",
+                        ])
+                        .arg(&sql_file)
+                        .output();
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// تشغيل خادم PostgreSQL المدمج عند الإقلاع إذا لم يكن هناك خادم نشط مسبقاً على نفس المنفذ
 pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
     if is_ready(cfg) {
@@ -110,12 +247,7 @@ pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
         return Ok(false);
     }
 
-    if !cfg.data_dir.join("PG_VERSION").exists() {
-        return Err(format!(
-            "مجلد بيانات PostgreSQL غير مهيّأ بعد في '{}'. يرجى تشغيل سكربت التهيئة أولاً.",
-            cfg.data_dir.display()
-        ));
-    }
+    ensure_pg_data_initialized(cfg)?;
 
     let pg_ctl = pg_binary(&cfg.bin_dir, "pg_ctl");
     let log_file = cfg.data_dir.join("postgres.log");

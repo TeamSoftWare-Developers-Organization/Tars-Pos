@@ -323,8 +323,8 @@ pub async fn restart_app() -> Result<(), String> {
 #[cfg(feature = "desktop")]
 pub fn run() {
     use embedded_pg::{
-        resolve_pg_bin_dir, start_embedded_postgres, stop_embedded_postgres, EmbeddedPgConfig,
-        PgRuntimeState,
+        ensure_database_and_migrations, resolve_pg_bin_dir, start_embedded_postgres,
+        stop_embedded_postgres, EmbeddedPgConfig, PgRuntimeState,
     };
     use std::sync::Mutex;
     use tauri::Manager;
@@ -353,6 +353,7 @@ pub fn run() {
                     let mut guard = state.config.lock().unwrap();
                     guard.started_by_app = true;
                 }
+                let _ = ensure_database_and_migrations(&cfg_clone, res_dir.as_deref());
             }
             if std::env::var("DATABASE_URL").is_err() {
                 std::env::set_var(
