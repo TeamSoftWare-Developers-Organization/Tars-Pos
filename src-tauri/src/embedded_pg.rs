@@ -1,7 +1,33 @@
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn new_pg_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn append_startup_log(data_dir: &Path, line: &str) {
+    let log_dir = data_dir.parent().unwrap_or(data_dir);
+    let _ = std::fs::create_dir_all(log_dir);
+    let log_path = log_dir.join("embedded_pg_startup.log");
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+        let _ = writeln!(f, "{}", line);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct EmbeddedPgConfig {
@@ -93,7 +119,7 @@ fn pg_binary(bin_dir: &Path, name: &str) -> PathBuf {
 /// التحقق من جاهزية خادم PostgreSQL عبر pg_isready
 pub fn is_ready(cfg: &EmbeddedPgConfig) -> bool {
     let bin = pg_binary(&cfg.bin_dir, "pg_isready");
-    Command::new(bin)
+    new_pg_command(&bin)
         .arg("-h")
         .arg(&cfg.host)
         .arg("-p")
@@ -118,22 +144,33 @@ fn ensure_pg_data_initialized(cfg: &EmbeddedPgConfig) -> Result<(), String> {
     })?;
 
     let initdb = pg_binary(&cfg.bin_dir, "initdb");
-    let output = Command::new(&initdb)
+    append_startup_log(
+        &cfg.data_dir,
+        &format!(
+            "[initdb] bin={} data_dir={}",
+            initdb.display(),
+            cfg.data_dir.display()
+        ),
+    );
+    let output = new_pg_command(&initdb)
         .arg("-D")
         .arg(&cfg.data_dir)
         .arg("-U")
         .arg("tars_user")
         .arg("-E")
         .arg("UTF8")
+        .arg("--locale=C")
         .arg("--auth=trust")
         .output()
         .map_err(|e| format!("تعذر تشغيل initdb من '{}': {}", initdb.display(), e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        append_startup_log(&cfg.data_dir, &format!("[initdb ERROR] {}", stderr));
         return Err(format!("فشل تهيئة قاعدة البيانات (initdb): {}", stderr));
     }
 
+    append_startup_log(&cfg.data_dir, "[initdb] OK");
     Ok(())
 }
 
@@ -249,11 +286,21 @@ pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
 
     ensure_pg_data_initialized(cfg)?;
 
+    // تنظيف آمن لملف postmaster.pid العالق بعد إغلاق مفاجئ (طالما الخادم غير نشط)
+    let pid_file = cfg.data_dir.join("postmaster.pid");
+    if pid_file.exists() {
+        append_startup_log(
+            &cfg.data_dir,
+            "[pg_ctl] إزالة ملف postmaster.pid عالق قبل بدء التشغيل.",
+        );
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
     let pg_ctl = pg_binary(&cfg.bin_dir, "pg_ctl");
     let log_file = cfg.data_dir.join("postgres.log");
     let opts = format!("-p {} -h {}", cfg.port, cfg.host);
 
-    let output = Command::new(&pg_ctl)
+    let output = new_pg_command(&pg_ctl)
         .arg("start")
         .arg("-D")
         .arg(&cfg.data_dir)
@@ -266,6 +313,7 @@ pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        append_startup_log(&cfg.data_dir, &format!("[pg_ctl ERROR] {}", stderr));
         return Err(format!("فشل بدء خادم PostgreSQL المدمج: {}", stderr));
     }
 
