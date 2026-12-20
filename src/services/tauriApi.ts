@@ -191,7 +191,12 @@ export async function createSalesInvoice(
     return invoke<CreateSalesInvoiceResult>("create_sales_invoice", { request });
   }
   if (!mockShift || mockShift.status !== "open") {
-    throw new Error("لا توجد وردية مفتوحة حالياً.");
+    mockShift = {
+      id: Date.now(),
+      openingCashBalance: "0.00",
+      status: "open",
+      openedAt: new Date().toISOString(),
+    };
   }
 
   let total = 0;
@@ -284,7 +289,12 @@ export async function createCustomerReceipt(
     });
   }
   if (!mockShift || mockShift.status !== "open") {
-    throw new Error("لا توجد وردية مفتوحة حالياً.");
+    mockShift = {
+      id: Date.now(),
+      openingCashBalance: "0.00",
+      status: "open",
+      openedAt: new Date().toISOString(),
+    };
   }
   const cust = mockCustomers.find((c) => c.id === request.customerId);
   if (!cust) throw new Error("العميل غير موجود.");
@@ -433,7 +443,12 @@ export async function createSalesReturn(
     return invoke<CreateSalesReturnResult>("create_sales_return", { request });
   }
   if (!mockShift || mockShift.status !== "open") {
-    throw new Error("لا توجد وردية مفتوحة حالياً.");
+    mockShift = {
+      id: Date.now(),
+      openingCashBalance: "0.00",
+      status: "open",
+      openedAt: new Date().toISOString(),
+    };
   }
   const total = request.items.reduce(
     (sum, i) => sum + Number(i.quantity) * Number(i.unitPrice),

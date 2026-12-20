@@ -332,10 +332,6 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setErrorMsg(null);
     setLastInvoice(null);
 
-    if (!openShift || openShift.status !== "open") {
-      setErrorMsg("لا توجد وردية مفتوحة! افتح وردية أولاً قبل إصدار الفاتورة.");
-      return;
-    }
     if (cart.length === 0) {
       setErrorMsg("السلة فارغة. أضف صنفاً واحداً على الأقل.");
       return;
@@ -379,7 +375,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       const result = await createSalesInvoice({
         customerId: selectedCustomer ? selectedCustomer.id : null,
         warehouseId: defaultWarehouseId,
-        dailyClosingId: openShift.id,
+        dailyClosingId: openShift && openShift.status === "open" ? openShift.id : null,
         discountAmount: discountNum.toFixed(2),
         taxAmount: "0.00",
         dueDate: resolvedPayments.credit > 0 && dueDate ? dueDate : null,

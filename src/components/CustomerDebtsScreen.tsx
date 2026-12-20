@@ -87,11 +87,6 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
     setError(null);
     setSuccessMsg(null);
 
-    if (!openShift || openShift.status !== "open") {
-      setError("لا توجد وردية مفتوحة! يرجى فتح وردية قبل إصدار سند قبض.");
-      return;
-    }
-
     setSubmitting(true);
     try {
       const res = await createCustomerReceipt({
@@ -101,7 +96,7 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
         referenceNumber:
           paymentMethod === "bank_transfer" ? referenceNumber.trim() : null,
         notes: notes.trim() || null,
-        dailyClosingId: openShift.id,
+        dailyClosingId: openShift && openShift.status === "open" ? openShift.id : null,
       });
 
       setSuccessMsg(

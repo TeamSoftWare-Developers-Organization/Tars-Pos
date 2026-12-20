@@ -113,14 +113,11 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
     setSubmitting(true);
     try {
       if (returnMode === "sales") {
-        if (!openShift || openShift.status !== "open") {
-          throw new Error("لا توجد وردية مفتوحة! افتح وردية لتسجيل مرتجع مبيعات.");
-        }
         const res = await createSalesReturn({
           originalInvoiceId: originalInvoiceId ? Number(originalInvoiceId) : null,
           customerId: partyId ? Number(partyId) : null,
           warehouseId: defaultWarehouseId,
-          dailyClosingId: openShift.id,
+          dailyClosingId: openShift && openShift.status === "open" ? openShift.id : null,
           refundMethod: method as "cash" | "bank_transfer" | "credit_offset",
           referenceNumber: referenceNumber.trim() || null,
           notes: notes.trim() || null,

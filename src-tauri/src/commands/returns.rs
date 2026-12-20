@@ -127,18 +127,25 @@ async fn require_open_shift_tx(
         }
         Ok(shift_id)
     } else {
-        let row = tx
+        if let Some(row) = tx
             .query_opt(
                 "SELECT id FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 &[],
             )
             .await
-            .map_err(|e| format!("خطأ في البحث عن وردية مفتوحة: {}", e))?
-            .ok_or_else(|| {
-                "لا توجد وردية مفتوحة حالياً. يرجى فتح وردية جديدة قبل تسجيل مرتجع المبيعات."
-                    .to_string()
-            })?;
-        Ok(row.get(0))
+            .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
+        {
+            Ok(row.get(0))
+        } else {
+            let created = tx
+                .query_one(
+                    "INSERT INTO daily_closings (opening_cash_balance, status) VALUES (0.00, 'open') RETURNING id",
+                    &[],
+                )
+                .await
+                .map_err(|e| format!("تعذر فتح اليومية تلقائياً للمرتجع: {}", e))?;
+            Ok(created.get(0))
+        }
     }
 }
 

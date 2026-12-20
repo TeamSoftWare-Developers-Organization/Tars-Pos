@@ -271,17 +271,25 @@ pub async fn create_transport_expense_db(
         }
         Some(id)
     } else if channel == LiquidityChannel::CashDrawer {
-        let row = tx
+        if let Some(row) = tx
             .query_opt(
                 "SELECT id FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 &[],
             )
             .await
-            .map_err(|e| format!("خطأ في فحص الوردية: {}", e))?
-            .ok_or_else(|| {
-                "لا توجد وردية مفتوحة لدفع مصروف النقل نقداً من الدرج.".to_string()
-            })?;
-        Some(row.get(0))
+            .map_err(|e| format!("خطأ في فحص اليومية النشطة: {}", e))?
+        {
+            Some(row.get(0))
+        } else {
+            let created = tx
+                .query_one(
+                    "INSERT INTO daily_closings (opening_cash_balance, status) VALUES (0.00, 'open') RETURNING id",
+                    &[],
+                )
+                .await
+                .map_err(|e| format!("تعذر فتح اليومية تلقائياً لمصروف النقل: {}", e))?;
+            Some(created.get(0))
+        }
     } else {
         None
     };
