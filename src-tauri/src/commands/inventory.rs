@@ -273,7 +273,7 @@ pub async fn inventory_create_product_db(
         .query_one(
             "INSERT INTO products \
                 (sku, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, min_stock_alert, is_active) \
-             VALUES ($1, $2, $3::product_type, $4, $5, $6, $7, $8, $9, true) \
+             VALUES ($1, $2, $3::text::product_type, $4, $5, $6, $7, $8, $9, true) \
              RETURNING id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
                        cost_price::text, selling_price::text, min_stock_alert::text",
             &[
@@ -398,7 +398,7 @@ pub async fn inventory_create_purchase_invoice_db(
         .query_one(
             "INSERT INTO purchase_invoices \
                 (invoice_number, supplier_id, warehouse_id, status, total_amount, paid_amount, remaining_amount) \
-             VALUES ($1, $2, $3, $4::invoice_status, $5, $6, $7) \
+             VALUES ($1, $2, $3, $4::text::invoice_status, $5, $6, $7) \
              RETURNING id",
             &[
                 &input.invoice_number.trim(),
