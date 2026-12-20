@@ -20,6 +20,7 @@ export type ActiveInventoryTab = "products" | "purchases" | "suppliers" | "perio
 interface InventoryWorkspacePageProps {
   initialTab?: ActiveInventoryTab;
   service?: InventoryWorkspaceService;
+  onDataChanged?: () => Promise<void> | void;
   initialProducts?: InventoryProductRow[];
   initialSuppliers?: InventorySupplierRow[];
   initialWarehouses?: InventoryWarehouseRow[];
@@ -29,6 +30,7 @@ interface InventoryWorkspacePageProps {
 export function InventoryWorkspacePage({
   initialTab = "products",
   service,
+  onDataChanged,
   initialProducts = [],
   initialSuppliers = [],
   initialWarehouses = [{ id: 1, code: "WH_MAIN", name: "المخزن الرئيسي", isMain: true }],
@@ -142,6 +144,7 @@ export function InventoryWorkspacePage({
       setNewOem("");
       setNewViscosity("");
       await reloadData();
+      if (onDataChanged) await onDataChanged();
       setStatusMsg("تمت إضافة الصنف بنجاح.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -196,6 +199,7 @@ export function InventoryWorkspacePage({
       });
       setPurchaseInvNo("");
       await reloadData();
+      if (onDataChanged) await onDataChanged();
       setStatusMsg("تم تسجيل فاتورة المشتريات وتحديث رصيد المخزن والجرد المستمر بنجاح.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -228,6 +232,7 @@ export function InventoryWorkspacePage({
       });
       setActualCounts({});
       await reloadData();
+      if (onDataChanged) await onDataChanged();
       setStatusMsg("تم اعتماد الجرد الدوري وتسوية الفروقات في المخزن بنجاح.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));

@@ -131,6 +131,12 @@ export function AppShell({
     useState<DailyClosingSummary | null>(null);
 
   useEffect(() => {
+    if (activeSection === "pos") {
+      onRefreshData().catch(() => {});
+    }
+  }, [activeSection]);
+
+  useEffect(() => {
     if (activeSection === "closing_reports") {
       getDailyClosingHistory()
         .then((history) => {
@@ -376,6 +382,7 @@ export function AppShell({
               initialTab={inventoryTabForSection}
               key={inventoryTabForSection}
               service={tauriInventoryService}
+              onDataChanged={onRefreshData}
             />
           ) : activeSection === "daily_closing" ? (
             <DailyClosingPage onClosingCompleted={onRefreshData} />
