@@ -71,6 +71,19 @@ export interface InventoryWorkspaceService {
     sellingPrice: string;
     minStockAlert?: string;
   }) => Promise<InventoryProductRow>;
+  updateProduct?: (input: {
+    id: number;
+    sku: string;
+    name: string;
+    productType: "spare_part" | "oil" | "accessory" | "service";
+    oemNumber?: string;
+    viscosityGrade?: string;
+    unit?: string;
+    costPrice: string;
+    sellingPrice: string;
+    minStockAlert?: string;
+  }) => Promise<InventoryProductRow>;
+  deleteProduct?: (productId: number) => Promise<boolean>;
   createPurchaseInvoice: (input: CreatePurchaseInvoiceInput) => Promise<unknown>;
   conductPeriodicInventory: (
     input: ConductPeriodicInventoryInput
@@ -228,6 +241,24 @@ export const tauriInventoryService: InventoryWorkspaceService = {
       });
     }
     throw new Error("إضافة الصنف متاحة داخل تطبيق سطح المكتب.");
+  },
+
+  async updateProduct(input) {
+    if (isTauriRuntime()) {
+      return invoke<InventoryProductRow>("inventory_update_product", {
+        input,
+      });
+    }
+    throw new Error("تعديل الصنف متاح داخل تطبيق سطح المكتب.");
+  },
+
+  async deleteProduct(productId) {
+    if (isTauriRuntime()) {
+      return invoke<boolean>("inventory_delete_product", {
+        productId,
+      });
+    }
+    throw new Error("حذف الصنف متاح داخل تطبيق سطح المكتب.");
   },
 
   async createPurchaseInvoice(input) {

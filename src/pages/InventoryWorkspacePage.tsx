@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
+  Pencil,
   Plus,
+  Trash2,
   Truck,
 } from "lucide-react";
 import type {
@@ -53,7 +55,8 @@ export function InventoryWorkspacePage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // نموذج إضافة صنف جديد
+  // نموذج إضافة / تعديل صنف
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [newSku, setNewSku] = useState("");
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<"spare_part" | "oil" | "accessory" | "service">("oil");
@@ -130,22 +133,92 @@ export function InventoryWorkspacePage({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      await service.createProduct({
-        sku: newSku,
-        name: newName,
-        productType: newType,
-        oemNumber: newOem || undefined,
-        viscosityGrade: newViscosity || undefined,
-        costPrice: newCost,
-        sellingPrice: newSell,
-      });
+      if (editingProductId !== null) {
+        if (!service.updateProduct) {
+          throw new Error("خدمة تعديل الأصناف غير مفعّلة.");
+        }
+        await service.updateProduct({
+          id: editingProductId,
+          sku: newSku,
+          name: newName,
+          productType: newType,
+          oemNumber: newOem || undefined,
+          viscosityGrade: newViscosity || undefined,
+          costPrice: newCost,
+          sellingPrice: newSell,
+        });
+        setEditingProductId(null);
+        setStatusMsg("تم تعديل الصنف بنجاح.");
+      } else {
+        await service.createProduct({
+          sku: newSku,
+          name: newName,
+          productType: newType,
+          oemNumber: newOem || undefined,
+          viscosityGrade: newViscosity || undefined,
+          costPrice: newCost,
+          sellingPrice: newSell,
+        });
+        setStatusMsg("تمت إضافة الصنف بنجاح.");
+      }
       setNewSku("");
       setNewName("");
       setNewOem("");
       setNewViscosity("");
+      setNewCost("0.00");
+      setNewSell("0.00");
       await reloadData();
       if (onDataChanged) await onDataChanged();
-      setStatusMsg("تمت إضافة الصنف بنجاح.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartEditProduct = (p: InventoryProductRow) => {
+    setEditingProductId(p.id);
+    setNewSku(p.sku);
+    setNewName(p.name);
+    setNewType(
+      (p.productType as "spare_part" | "oil" | "accessory" | "service") || "oil"
+    );
+    setNewOem(p.oemNumber ?? "");
+    setNewViscosity(p.viscosityGrade ?? "");
+    setNewCost(p.costPrice);
+    setNewSell(p.sellingPrice);
+    setErrorMsg(null);
+    setStatusMsg(null);
+  };
+
+  const handleCancelEditProduct = () => {
+    setEditingProductId(null);
+    setNewSku("");
+    setNewName("");
+    setNewOem("");
+    setNewViscosity("");
+    setNewCost("0.00");
+    setNewSell("0.00");
+  };
+
+  const handleDeleteProduct = async (p: InventoryProductRow) => {
+    if (!service?.deleteProduct) {
+      return setErrorMsg("خدمة حذف الأصناف غير مفعّلة.");
+    }
+    if (!window.confirm(`هل أنت متأكد من حذف الصنف "${p.name}" (${p.sku})؟`)) {
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await service.deleteProduct(p.id);
+      if (editingProductId === p.id) {
+        handleCancelEditProduct();
+      }
+      await reloadData();
+      if (onDataChanged) await onDataChanged();
+      setStatusMsg(`تم حذف الصنف "${p.name}" بنجاح.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -343,14 +416,38 @@ export function InventoryWorkspacePage({
               onChange={(e) => setNewSell(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 md:col-span-2"
-            >
-              <Plus className="h-4 w-4" />
-              <span>إضافة صنف جديد</span>
-            </button>
+            <div className="flex gap-2 md:col-span-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold text-white ${
+                  editingProductId !== null
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-amber-600 hover:bg-amber-700"
+                }`}
+              >
+                {editingProductId !== null ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>حفظ التعديل</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" />
+                    <span>إضافة صنف جديد</span>
+                  </>
+                )}
+              </button>
+              {editingProductId !== null && (
+                <button
+                  type="button"
+                  onClick={handleCancelEditProduct}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
+                >
+                  إلغاء
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -364,6 +461,7 @@ export function InventoryWorkspacePage({
                     <th className="py-2">النوع</th>
                     <th className="py-2">التكلفة</th>
                     <th className="py-2">البيع</th>
+                    <th className="py-2 text-center">إجراءات</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -371,9 +469,39 @@ export function InventoryWorkspacePage({
                     <tr key={p.id} className="border-b border-slate-100 dark:border-slate-800/50">
                       <td className="py-2 font-mono text-xs">{p.sku}</td>
                       <td className="py-2 font-semibold">{p.name}</td>
-                      <td className="py-2 text-xs">{p.productType}</td>
+                      <td className="py-2 text-xs">
+                        {p.productType === "oil"
+                          ? "زيت / سوائل"
+                          : p.productType === "spare_part"
+                            ? "فلتر"
+                            : p.productType === "service"
+                              ? "خدمة"
+                              : "إضافات"}
+                      </td>
                       <td className="py-2 font-mono">{p.costPrice}</td>
                       <td className="py-2 font-mono font-bold">{p.sellingPrice}</td>
+                      <td className="py-2">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleStartEditProduct(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>تعديل</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteProduct(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

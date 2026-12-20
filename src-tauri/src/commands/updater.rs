@@ -144,6 +144,24 @@ pub async fn download_and_install_update_impl(
                         percent: 100.0,
                     },
                 );
+
+                // إيقاف خادم PostgreSQL المدمج تلقائياً قبل بدء مثبت التحديث لمنع قفل ملفات مثل icudt77.dll على Windows
+                use tauri::Manager;
+                if let Some(state) = app_for_install.try_state::<crate::embedded_pg::PgRuntimeState>() {
+                    if let Ok(cfg) = state.config.lock().map(|g| g.clone()) {
+                        let _ = crate::embedded_pg::stop_embedded_postgres(&cfg);
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x08000000;
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/F", "/IM", "postgres.exe"])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                }
             },
         )
         .await

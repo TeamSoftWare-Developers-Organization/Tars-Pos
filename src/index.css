@@ -14,18 +14,28 @@
     visibility: hidden !important;
   }
   #daily-closing-print-area,
-  #daily-closing-print-area * {
+  #daily-closing-print-area *,
+  .print-only,
+  .print-only *,
+  .print-only-sheet,
+  .print-only-sheet * {
     visibility: visible !important;
   }
-  #daily-closing-print-area {
+  #daily-closing-print-area,
+  .print-only,
+  .print-only-sheet {
+    display: block !important;
     position: absolute !important;
-    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
     width: 100% !important;
     background: #ffffff !important;
     color: #000000 !important;
-    padding: 16px !important;
+    padding: 12px !important;
     margin: 0 !important;
     box-shadow: none !important;
+    z-index: 99999 !important;
   }
   .no-print {
     display: none !important;

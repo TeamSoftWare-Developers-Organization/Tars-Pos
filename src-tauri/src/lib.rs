@@ -24,9 +24,10 @@ use commands::daily_closing::{
 use commands::inventory::{
     inventory_conduct_periodic_count_db, inventory_create_product_db,
     inventory_create_purchase_invoice_db, inventory_create_supplier_db,
-    inventory_fetch_workspace_data_db, ConductPeriodicInventoryInput, CreateProductInput,
-    CreatePurchaseInvoiceInput, CreateSupplierInput, InventoryProductDto, InventorySupplierDto,
-    InventoryWorkspaceDataDto,
+    inventory_delete_product_db, inventory_fetch_workspace_data_db, inventory_update_product_db,
+    ConductPeriodicInventoryInput, CreateProductInput, CreatePurchaseInvoiceInput,
+    CreateSupplierInput, InventoryProductDto, InventorySupplierDto, InventoryWorkspaceDataDto,
+    UpdateProductInput,
 };
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
 use commands::operations::{
@@ -321,6 +322,18 @@ pub async fn inventory_conduct_periodic_count(
     inventory_conduct_periodic_count_db(input).await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_update_product(
+    input: UpdateProductInput,
+) -> Result<InventoryProductDto, String> {
+    inventory_update_product_db(input).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_delete_product(product_id: i32) -> Result<bool, String> {
+    inventory_delete_product_db(product_id).await
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
@@ -444,6 +457,8 @@ pub fn run() {
             tauri_commands::inventory_create_supplier,
             tauri_commands::inventory_create_purchase_invoice,
             tauri_commands::inventory_conduct_periodic_count,
+            tauri_commands::inventory_update_product,
+            tauri_commands::inventory_delete_product,
             tauri_commands::check_for_updates,
             tauri_commands::download_and_install_update,
             tauri_commands::restart_app,

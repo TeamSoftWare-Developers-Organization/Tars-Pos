@@ -70,6 +70,21 @@ pub struct CreateProductInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateProductInput {
+    pub id: i32,
+    pub sku: String,
+    pub name: String,
+    pub product_type: String,
+    pub oem_number: Option<String>,
+    pub viscosity_grade: Option<String>,
+    pub unit: Option<String>,
+    pub cost_price: String,
+    pub selling_price: String,
+    pub min_stock_alert: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateSupplierInput {
     pub name: String,
     pub phone: Option<String>,
@@ -595,4 +610,97 @@ pub async fn inventory_conduct_periodic_count_db(
         .map_err(|e| format!("تعذر تثبيت الجرد الدوري: {}", e))?;
 
     Ok(inventory_id)
+}
+
+pub async fn inventory_update_product_db(
+    input: UpdateProductInput,
+) -> Result<InventoryProductDto, String> {
+    let sku = input.sku.trim().to_string();
+    let name = input.name.trim().to_string();
+    if sku.is_empty() || name.is_empty() {
+        return Err("رمز الصنف (SKU) واسم الصنف حقول مطلوبة.".to_string());
+    }
+
+    let ptype = match input.product_type.as_str() {
+        "oil" | "spare_part" | "accessory" | "service" => input.product_type.as_str(),
+        _ => "oil",
+    };
+
+    let cost_dec = parse_decimal_or_zero(&input.cost_price).round_dp(2);
+    let sell_dec = parse_decimal_or_zero(&input.selling_price).round_dp(2);
+    let min_alert_dec = input
+        .min_stock_alert
+        .as_deref()
+        .map(parse_decimal_or_zero)
+        .unwrap_or_else(|| Decimal::from(5))
+        .round_dp(2);
+
+    let unit = input
+        .unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("piece");
+
+    let oem_opt = input
+        .oem_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let visc_opt = input
+        .viscosity_grade
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let client = connect_db().await?;
+    let row = client
+        .query_one(
+            "UPDATE products \
+             SET sku = $1, name = $2, product_type = $3::text::product_type, oem_number = $4, \
+                 viscosity_grade = $5, unit = $6, cost_price = $7, selling_price = $8, \
+                 min_stock_alert = $9, updated_at = NOW() \
+             WHERE id = $10 \
+             RETURNING id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
+                       cost_price::text, selling_price::text, min_stock_alert::text",
+            &[
+                &sku,
+                &name,
+                &ptype,
+                &oem_opt,
+                &visc_opt,
+                &unit,
+                &cost_dec,
+                &sell_dec,
+                &min_alert_dec,
+                &input.id,
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل تعديل الصنف: {}", e))?;
+
+    Ok(InventoryProductDto {
+        id: row.get(0),
+        sku: row.get(1),
+        oem_number: row.get(2),
+        name: row.get(3),
+        product_type: row.get(4),
+        viscosity_grade: row.get(5),
+        unit: row.get(6),
+        cost_price: row.get(7),
+        selling_price: row.get(8),
+        min_stock_alert: row.get(9),
+    })
+}
+
+pub async fn inventory_delete_product_db(product_id: i32) -> Result<bool, String> {
+    let client = connect_db().await?;
+    let affected = client
+        .execute(
+            "UPDATE products SET is_active = false, updated_at = NOW() WHERE id = $1",
+            &[&product_id],
+        )
+        .await
+        .map_err(|e| format!("فشل حذف الصنف: {}", e))?;
+    Ok(affected > 0)
 }
