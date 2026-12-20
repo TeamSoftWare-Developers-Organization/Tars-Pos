@@ -229,6 +229,32 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
             ('5020', 'مصروفات النقل والشحن', 'expense'),
             ('5030', 'خسائر تالف المخزون', 'expense')
         ON CONFLICT ("code") DO NOTHING;
+
+        INSERT INTO "warehouses" ("code", "name", "is_main", "is_active") VALUES
+            ('WH_MAIN', 'المخزن الرئيسي', true, true)
+        ON CONFLICT ("code") DO NOTHING;
+
+        INSERT INTO "treasury_accounts" ("code", "name", "type", "currency", "balance", "is_default", "is_active") VALUES
+            ('MAIN_CASH', 'خزينة الكاش الرئيسية', 'cash_box', 'EGP', 0.00, true, true),
+            ('MAIN_BANK', 'حساب البنك / التحويلات', 'bank_account', 'EGP', 0.00, false, true)
+        ON CONFLICT ("code") DO NOTHING;
+
+        INSERT INTO "payment_methods" ("code", "name", "treasury_account_id", "requires_reference", "is_active")
+        SELECT 'cash', 'نقدي (كاش)', id, false, true FROM "treasury_accounts" WHERE "code" = 'MAIN_CASH'
+        ON CONFLICT ("code") DO UPDATE SET "is_active" = true;
+
+        INSERT INTO "payment_methods" ("code", "name", "treasury_account_id", "requires_reference", "is_active")
+        SELECT 'bank_transfer', 'تحويل بنكي', id, true, true FROM "treasury_accounts" WHERE "code" = 'MAIN_BANK'
+        ON CONFLICT ("code") DO UPDATE SET "is_active" = true;
+
+        INSERT INTO "payment_methods" ("code", "name", "treasury_account_id", "requires_reference", "is_active")
+        SELECT 'card', 'بطاقة مصرفية', id, true, true FROM "treasury_accounts" WHERE "code" = 'MAIN_BANK'
+        ON CONFLICT ("code") DO UPDATE SET "is_active" = true;
+
+        INSERT INTO "system_settings" ("key", "value", "description") VALUES
+            ('target_profit_margin_percent', '30', 'الحد الأدنى المستهدف لهامش الربح (%)'),
+            ('max_credit_ratio', '30', 'الحد الأقصى لنسبة المبيعات الآجلة (%)')
+        ON CONFLICT ("key") DO NOTHING;
     "#;
 
     client
