@@ -1,0 +1,598 @@
+use crate::db::connect_db;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryProductDto {
+    pub id: i32,
+    pub sku: String,
+    pub oem_number: Option<String>,
+    pub name: String,
+    pub product_type: String,
+    pub viscosity_grade: Option<String>,
+    pub unit: String,
+    pub cost_price: String,
+    pub selling_price: String,
+    pub min_stock_alert: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventorySupplierDto {
+    pub id: i32,
+    pub name: String,
+    pub phone: Option<String>,
+    pub company_name: Option<String>,
+    pub current_balance: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryWarehouseDto {
+    pub id: i32,
+    pub code: String,
+    pub name: String,
+    pub is_main: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryStockDto {
+    pub warehouse_id: i32,
+    pub product_id: i32,
+    pub quantity: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryWorkspaceDataDto {
+    pub products: Vec<InventoryProductDto>,
+    pub suppliers: Vec<InventorySupplierDto>,
+    pub warehouses: Vec<InventoryWarehouseDto>,
+    pub stocks: Vec<InventoryStockDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProductInput {
+    pub sku: String,
+    pub name: String,
+    pub product_type: String,
+    pub oem_number: Option<String>,
+    pub viscosity_grade: Option<String>,
+    pub unit: Option<String>,
+    pub cost_price: String,
+    pub selling_price: String,
+    pub min_stock_alert: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSupplierInput {
+    pub name: String,
+    pub phone: Option<String>,
+    pub company_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseItemInput {
+    pub product_id: i32,
+    pub quantity: f64,
+    pub unit_cost: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePurchaseInvoiceInput {
+    pub invoice_number: String,
+    pub supplier_id: Option<i32>,
+    pub warehouse_id: i32,
+    pub paid_amount: Option<f64>,
+    pub items: Vec<PurchaseItemInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicCountItemInput {
+    pub product_id: i32,
+    pub actual_quantity: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConductPeriodicInventoryInput {
+    pub warehouse_id: i32,
+    pub items: Vec<PeriodicCountItemInput>,
+    pub notes: Option<String>,
+}
+
+fn parse_decimal_or_zero(raw: &str) -> Decimal {
+    Decimal::from_str(raw.trim()).unwrap_or(Decimal::ZERO)
+}
+
+pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDataDto, String> {
+    let client = connect_db().await?;
+
+    // التأكد من وجود المخزن الرئيسي على الأقل عند أول استخدام
+    let _ = client
+        .execute(
+            "INSERT INTO warehouses (code, name, is_main, is_active) \
+             SELECT 'WH_MAIN', 'المخزن الرئيسي', true, true \
+             WHERE NOT EXISTS (SELECT 1 FROM warehouses WHERE is_active = true)",
+            &[],
+        )
+        .await;
+
+    let prod_rows = client
+        .query(
+            "SELECT id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
+                    cost_price::text, selling_price::text, min_stock_alert::text \
+             FROM products \
+             WHERE is_active = true \
+             ORDER BY id DESC",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب قائمة الأصناف: {}", e))?;
+
+    let products = prod_rows
+        .into_iter()
+        .map(|r| InventoryProductDto {
+            id: r.get(0),
+            sku: r.get(1),
+            oem_number: r.get(2),
+            name: r.get(3),
+            product_type: r.get(4),
+            viscosity_grade: r.get(5),
+            unit: r.get(6),
+            cost_price: r.get(7),
+            selling_price: r.get(8),
+            min_stock_alert: r.get(9),
+        })
+        .collect();
+
+    let sup_rows = client
+        .query(
+            "SELECT id, name, phone, company_name, current_balance::text \
+             FROM suppliers \
+             WHERE is_active = true \
+             ORDER BY id DESC",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب قائمة الموردين: {}", e))?;
+
+    let suppliers = sup_rows
+        .into_iter()
+        .map(|r| InventorySupplierDto {
+            id: r.get(0),
+            name: r.get(1),
+            phone: r.get(2),
+            company_name: r.get(3),
+            current_balance: r.get(4),
+        })
+        .collect();
+
+    let wh_rows = client
+        .query(
+            "SELECT id, code, name, is_main \
+             FROM warehouses \
+             WHERE is_active = true \
+             ORDER BY is_main DESC, id ASC",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب قائمة المخازن: {}", e))?;
+
+    let warehouses = wh_rows
+        .into_iter()
+        .map(|r| InventoryWarehouseDto {
+            id: r.get(0),
+            code: r.get(1),
+            name: r.get(2),
+            is_main: r.get(3),
+        })
+        .collect();
+
+    let stock_rows = client
+        .query(
+            "SELECT warehouse_id, product_id, quantity::text FROM warehouse_stock",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب أرصدة المخزون: {}", e))?;
+
+    let stocks = stock_rows
+        .into_iter()
+        .map(|r| InventoryStockDto {
+            warehouse_id: r.get(0),
+            product_id: r.get(1),
+            quantity: r.get(2),
+        })
+        .collect();
+
+    Ok(InventoryWorkspaceDataDto {
+        products,
+        suppliers,
+        warehouses,
+        stocks,
+    })
+}
+
+pub async fn inventory_create_product_db(
+    input: CreateProductInput,
+) -> Result<InventoryProductDto, String> {
+    let sku = input.sku.trim().to_string();
+    let name = input.name.trim().to_string();
+    if sku.is_empty() || name.is_empty() {
+        return Err("رمز الصنف (SKU) واسم الصنف حقول مطلوبة.".to_string());
+    }
+
+    let ptype = match input.product_type.as_str() {
+        "oil" | "spare_part" | "accessory" | "service" => input.product_type.as_str(),
+        _ => "oil",
+    };
+
+    let cost_dec = parse_decimal_or_zero(&input.cost_price).round_dp(2);
+    let sell_dec = parse_decimal_or_zero(&input.selling_price).round_dp(2);
+    let min_alert_dec = input
+        .min_stock_alert
+        .as_deref()
+        .map(parse_decimal_or_zero)
+        .unwrap_or_else(|| Decimal::from(5))
+        .round_dp(2);
+
+    let unit = input
+        .unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("piece");
+
+    let oem_opt = input
+        .oem_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let visc_opt = input
+        .viscosity_grade
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut client = connect_db().await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة إضافة الصنف: {}", e))?;
+
+    let row = tx
+        .query_one(
+            "INSERT INTO products \
+                (sku, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, min_stock_alert, is_active) \
+             VALUES ($1, $2, $3::product_type, $4, $5, $6, $7, $8, $9, true) \
+             RETURNING id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
+                       cost_price::text, selling_price::text, min_stock_alert::text",
+            &[
+                &sku,
+                &name,
+                &ptype,
+                &oem_opt,
+                &visc_opt,
+                &unit,
+                &cost_dec,
+                &sell_dec,
+                &min_alert_dec,
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل حفظ الصنف في قاعدة البيانات: {}", e))?;
+
+    let product_id: i32 = row.get(0);
+
+    // تهيئة رصيد الصنف (0.000) في المخزن الرئيسي إن وجد
+    let _ = tx
+        .execute(
+            "INSERT INTO warehouse_stock (warehouse_id, product_id, quantity) \
+             SELECT id, $1, 0.000 FROM warehouses WHERE is_active = true ORDER BY is_main DESC, id ASC LIMIT 1 \
+             ON CONFLICT (warehouse_id, product_id) DO NOTHING",
+            &[&product_id],
+        )
+        .await;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("تعذر تثبيت معاملة إضافة الصنف: {}", e))?;
+
+    Ok(InventoryProductDto {
+        id: product_id,
+        sku: row.get(1),
+        oem_number: row.get(2),
+        name: row.get(3),
+        product_type: row.get(4),
+        viscosity_grade: row.get(5),
+        unit: row.get(6),
+        cost_price: row.get(7),
+        selling_price: row.get(8),
+        min_stock_alert: row.get(9),
+    })
+}
+
+pub async fn inventory_create_supplier_db(
+    input: CreateSupplierInput,
+) -> Result<InventorySupplierDto, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("اسم المورد مطلوب.".to_string());
+    }
+    let phone = input
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let company = input
+        .company_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let client = connect_db().await?;
+    let row = client
+        .query_one(
+            "INSERT INTO suppliers (name, phone, company_name, is_active) \
+             VALUES ($1, $2, $3, true) \
+             RETURNING id, name, phone, company_name, current_balance::text",
+            &[&name, &phone, &company],
+        )
+        .await
+        .map_err(|e| format!("فشل حفظ المورد: {}", e))?;
+
+    Ok(InventorySupplierDto {
+        id: row.get(0),
+        name: row.get(1),
+        phone: row.get(2),
+        company_name: row.get(3),
+        current_balance: row.get(4),
+    })
+}
+
+pub async fn inventory_create_purchase_invoice_db(
+    input: CreatePurchaseInvoiceInput,
+) -> Result<i32, String> {
+    if input.items.is_empty() {
+        return Err("لا يمكن حفظ فاتورة مشتريات بدون أصناف.".to_string());
+    }
+
+    let mut client = connect_db().await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة المشتريات: {}", e))?;
+
+    let mut total_dec = Decimal::ZERO;
+    for item in &input.items {
+        if item.product_id <= 0 || item.quantity <= 0.0 || item.unit_cost < 0.0 {
+            return Err("تحقق من اختيار الصنف وإدخال كمية وتكلفة صالحة.".to_string());
+        }
+        let qty = Decimal::from_str(&format!("{:.3}", item.quantity)).unwrap_or(Decimal::ZERO);
+        let cost = Decimal::from_str(&format!("{:.2}", item.unit_cost)).unwrap_or(Decimal::ZERO);
+        total_dec += (qty * cost).round_dp(2);
+    }
+
+    let paid_dec = Decimal::from_str(&format!("{:.2}", input.paid_amount.unwrap_or(0.0).max(0.0)))
+        .unwrap_or(Decimal::ZERO)
+        .min(total_dec);
+    let remaining_dec = (total_dec - paid_dec).round_dp(2);
+    let status = if remaining_dec == Decimal::ZERO {
+        "completed"
+    } else if paid_dec > Decimal::ZERO {
+        "partial"
+    } else {
+        "credit"
+    };
+
+    let inv_row = tx
+        .query_one(
+            "INSERT INTO purchase_invoices \
+                (invoice_number, supplier_id, warehouse_id, status, total_amount, paid_amount, remaining_amount) \
+             VALUES ($1, $2, $3, $4::invoice_status, $5, $6, $7) \
+             RETURNING id",
+            &[
+                &input.invoice_number.trim(),
+                &input.supplier_id,
+                &input.warehouse_id,
+                &status,
+                &total_dec,
+                &paid_dec,
+                &remaining_dec,
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل إنشاء فاتورة المشتريات: {}", e))?;
+
+    let invoice_id: i32 = inv_row.get(0);
+
+    for item in &input.items {
+        let qty = Decimal::from_str(&format!("{:.3}", item.quantity)).unwrap_or(Decimal::ZERO);
+        let cost = Decimal::from_str(&format!("{:.2}", item.unit_cost)).unwrap_or(Decimal::ZERO);
+        let line_total = (qty * cost).round_dp(2);
+
+        tx.execute(
+            "INSERT INTO purchase_invoice_items \
+                (purchase_invoice_id, product_id, quantity, unit_cost, line_total) \
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&invoice_id, &item.product_id, &qty, &cost, &line_total],
+        )
+        .await
+        .map_err(|e| format!("فشل إضافة بند المشتريات: {}", e))?;
+
+        let stock_row = tx
+            .query_one(
+                "INSERT INTO warehouse_stock (warehouse_id, product_id, quantity) \
+                 VALUES ($1, $2, $3) \
+                 ON CONFLICT (warehouse_id, product_id) \
+                 DO UPDATE SET quantity = warehouse_stock.quantity + $3, updated_at = NOW() \
+                 RETURNING quantity",
+                &[&input.warehouse_id, &item.product_id, &qty],
+            )
+            .await
+            .map_err(|e| format!("فشل تحديث رصيد المخزن: {}", e))?;
+
+        let qty_after: Decimal = stock_row.get(0);
+
+        tx.execute(
+            "UPDATE products SET cost_price = $1, updated_at = NOW() WHERE id = $2",
+            &[&cost, &item.product_id],
+        )
+        .await
+        .map_err(|e| format!("فشل تحديث سعر تكلفة الصنف: {}", e))?;
+
+        tx.execute(
+            "INSERT INTO stock_movements \
+                (warehouse_id, product_id, movement_type, quantity_change, quantity_after, reference_type, reference_id, notes) \
+             VALUES ($1, $2, 'purchase'::stock_movement_type, $3, $4, 'purchase_invoice', $5, $6)",
+            &[
+                &input.warehouse_id,
+                &item.product_id,
+                &qty,
+                &qty_after,
+                &invoice_id,
+                &format!("توريد فاتورة مشتريات {}", input.invoice_number.trim()),
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل تسجيل حركة المخزون: {}", e))?;
+    }
+
+    if let Some(sup_id) = input.supplier_id {
+        if remaining_dec > Decimal::ZERO {
+            tx.execute(
+                "UPDATE suppliers SET current_balance = current_balance + $1 WHERE id = $2",
+                &[&remaining_dec, &sup_id],
+            )
+            .await
+            .map_err(|e| format!("فشل تحديث رصيد المورد: {}", e))?;
+        }
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("تعذر تثبيت فاتورة المشتريات: {}", e))?;
+
+    Ok(invoice_id)
+}
+
+pub async fn inventory_conduct_periodic_count_db(
+    input: ConductPeriodicInventoryInput,
+) -> Result<i32, String> {
+    if input.items.is_empty() {
+        return Err("لا توجد أصناف لتنفيذ الجرد الدوري.".to_string());
+    }
+
+    let mut client = connect_db().await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة الجرد الدوري: {}", e))?;
+
+    let inv_row = tx
+        .query_one(
+            "INSERT INTO periodic_inventories \
+                (warehouse_id, status, total_variance_value, notes, completed_at) \
+             VALUES ($1, 'completed'::periodic_inventory_status, 0.00, $2, NOW()) \
+             RETURNING id",
+            &[&input.warehouse_id, &input.notes],
+        )
+        .await
+        .map_err(|e| format!("فشل إنشاء محضر الجرد الدوري: {}", e))?;
+
+    let inventory_id: i32 = inv_row.get(0);
+    let mut total_variance_val = Decimal::ZERO;
+
+    for item in &input.items {
+        let actual_qty = Decimal::from_str(&format!("{:.3}", item.actual_quantity.max(0.0)))
+            .unwrap_or(Decimal::ZERO);
+
+        let sys_opt = tx
+            .query_opt(
+                "SELECT quantity FROM warehouse_stock WHERE warehouse_id = $1 AND product_id = $2",
+                &[&input.warehouse_id, &item.product_id],
+            )
+            .await
+            .map_err(|e| format!("فشل قراءة الرصيد النظامي: {}", e))?;
+        let sys_qty: Decimal = sys_opt.map(|r| r.get(0)).unwrap_or(Decimal::ZERO);
+
+        let cost_row = tx
+            .query_opt(
+                "SELECT cost_price FROM products WHERE id = $1",
+                &[&item.product_id],
+            )
+            .await
+            .map_err(|e| format!("فشل قراءة تكلفة الصنف: {}", e))?;
+        let unit_cost: Decimal = cost_row.map(|r| r.get(0)).unwrap_or(Decimal::ZERO);
+
+        let variance_qty = (actual_qty - sys_qty).round_dp(3);
+        let variance_val = (variance_qty * unit_cost).round_dp(2);
+        total_variance_val += variance_val;
+
+        tx.execute(
+            "INSERT INTO periodic_inventory_items \
+                (inventory_id, product_id, system_quantity, actual_quantity, variance_quantity, variance_value) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &inventory_id,
+                &item.product_id,
+                &sys_qty,
+                &actual_qty,
+                &variance_qty,
+                &variance_val,
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل حفظ بند الجرد الدوري: {}", e))?;
+
+        tx.execute(
+            "INSERT INTO warehouse_stock (warehouse_id, product_id, quantity) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (warehouse_id, product_id) \
+             DO UPDATE SET quantity = $3, updated_at = NOW()",
+            &[&input.warehouse_id, &item.product_id, &actual_qty],
+        )
+        .await
+        .map_err(|e| format!("فشل تسوية رصيد المخزن: {}", e))?;
+
+        if variance_qty != Decimal::ZERO {
+            tx.execute(
+                "INSERT INTO stock_movements \
+                    (warehouse_id, product_id, movement_type, quantity_change, quantity_after, reference_type, reference_id, notes) \
+                 VALUES ($1, $2, 'adjustment'::stock_movement_type, $3, $4, 'periodic_inventory', $5, $6)",
+                &[
+                    &input.warehouse_id,
+                    &item.product_id,
+                    &variance_qty,
+                    &actual_qty,
+                    &inventory_id,
+                    &"تسوية فرق جرد دوري",
+                ],
+            )
+            .await
+            .map_err(|e| format!("فشل تسجيل حركة تسوية الجرد: {}", e))?;
+        }
+    }
+
+    tx.execute(
+        "UPDATE periodic_inventories SET total_variance_value = $1 WHERE id = $2",
+        &[&total_variance_val, &inventory_id],
+    )
+    .await
+    .map_err(|e| format!("فشل تحديث إجمالي فروقات الجرد: {}", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("تعذر تثبيت الجرد الدوري: {}", e))?;
+
+    Ok(inventory_id)
+}

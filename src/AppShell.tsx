@@ -56,6 +56,7 @@ import {
   type ActiveInventoryTab,
   InventoryWorkspacePage,
 } from "./pages/InventoryWorkspacePage";
+import { tauriInventoryService } from "./services/inventory-adapter.service";
 
 export type AppSectionId =
   | "pos"
@@ -374,6 +375,7 @@ export function AppShell({
             <InventoryWorkspacePage
               initialTab={inventoryTabForSection}
               key={inventoryTabForSection}
+              service={tauriInventoryService}
             />
           ) : activeSection === "daily_closing" ? (
             <DailyClosingPage onClosingCompleted={onRefreshData} />

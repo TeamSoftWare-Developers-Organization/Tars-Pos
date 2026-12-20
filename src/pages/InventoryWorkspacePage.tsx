@@ -99,7 +99,27 @@ export function InventoryWorkspacePage({
     setSuppliersList(data.suppliers);
     setWarehousesList(data.warehouses);
     setStocksList(data.stocks);
+    if (data.warehouses.length > 0) {
+      setPurchaseWarehouseId((prev) =>
+        data.warehouses.some((w) => w.id === prev) ? prev : data.warehouses[0].id
+      );
+      setCountWarehouseId((prev) =>
+        data.warehouses.some((w) => w.id === prev) ? prev : data.warehouses[0].id
+      );
+    }
+    if (data.products.length > 0) {
+      setPurchaseProductId((prev) =>
+        data.products.some((p) => p.id === prev) ? prev : data.products[0].id
+      );
+    }
   };
+
+  React.useEffect(() => {
+    if (!service) return;
+    reloadData().catch((err) => {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    });
+  }, [service]);
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();

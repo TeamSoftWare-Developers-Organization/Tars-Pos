@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { desc, eq } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -184,4 +185,66 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
 
   createPurchaseInvoice,
   conductPeriodicInventory,
+};
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/**
+ * خدمة المخزون والمشتريات والجرد الرسمية لتطبيق سطح المكتب (Tauri + Rust + PostgreSQL المدمج).
+ * تستدعي أوامر Rust مباشرةً بدلاً من عميل pg الخاص بـ Node.js.
+ */
+export const tauriInventoryService: InventoryWorkspaceService = {
+  async fetchWorkspaceData() {
+    if (isTauriRuntime()) {
+      return invoke<{
+        products: InventoryProductRow[];
+        suppliers: InventorySupplierRow[];
+        warehouses: InventoryWarehouseRow[];
+        stocks: InventoryStockRow[];
+      }>("inventory_fetch_workspace_data");
+    }
+    return {
+      products: [],
+      suppliers: [],
+      warehouses: [{ id: 1, code: "WH_MAIN", name: "المخزن الرئيسي", isMain: true }],
+      stocks: [],
+    };
+  },
+
+  async createSupplier(input) {
+    if (isTauriRuntime()) {
+      return invoke<InventorySupplierRow>("inventory_create_supplier", {
+        input,
+      });
+    }
+    throw new Error("إضافة المورد متاحة داخل تطبيق سطح المكتب.");
+  },
+
+  async createProduct(input) {
+    if (isTauriRuntime()) {
+      return invoke<InventoryProductRow>("inventory_create_product", {
+        input,
+      });
+    }
+    throw new Error("إضافة الصنف متاحة داخل تطبيق سطح المكتب.");
+  },
+
+  async createPurchaseInvoice(input) {
+    if (isTauriRuntime()) {
+      return invoke<number>("inventory_create_purchase_invoice", {
+        input,
+      });
+    }
+    throw new Error("تسجيل فاتورة المشتريات متاح داخل تطبيق سطح المكتب.");
+  },
+
+  async conductPeriodicInventory(input) {
+    if (isTauriRuntime()) {
+      return invoke<number>("inventory_conduct_periodic_count", {
+        input,
+      });
+    }
+    throw new Error("اعتماد الجرد الدوري متاح داخل تطبيق سطح المكتب.");
+  },
 };

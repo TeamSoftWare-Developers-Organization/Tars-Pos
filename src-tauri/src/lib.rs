@@ -21,6 +21,13 @@ use commands::backup_and_ai::{
 use commands::daily_closing::{
     calculate_daily_closing_db, get_daily_closing_history_db, DailyClosingSummary,
 };
+use commands::inventory::{
+    inventory_conduct_periodic_count_db, inventory_create_product_db,
+    inventory_create_purchase_invoice_db, inventory_create_supplier_db,
+    inventory_fetch_workspace_data_db, ConductPeriodicInventoryInput, CreateProductInput,
+    CreatePurchaseInvoiceInput, CreateSupplierInput, InventoryProductDto, InventorySupplierDto,
+    InventoryWorkspaceDataDto,
+};
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
 use commands::operations::{
     create_purchase_credit_invoice_db, create_transport_expense_db, get_operations_logs_db,
@@ -281,6 +288,39 @@ pub async fn get_operations_logs() -> Result<OperationsLogsDto, String> {
     get_operations_logs_db().await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_fetch_workspace_data() -> Result<InventoryWorkspaceDataDto, String> {
+    inventory_fetch_workspace_data_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_create_product(
+    input: CreateProductInput,
+) -> Result<InventoryProductDto, String> {
+    inventory_create_product_db(input).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_create_supplier(
+    input: CreateSupplierInput,
+) -> Result<InventorySupplierDto, String> {
+    inventory_create_supplier_db(input).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_create_purchase_invoice(
+    input: CreatePurchaseInvoiceInput,
+) -> Result<i32, String> {
+    inventory_create_purchase_invoice_db(input).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_conduct_periodic_count(
+    input: ConductPeriodicInventoryInput,
+) -> Result<i32, String> {
+    inventory_conduct_periodic_count_db(input).await
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
@@ -399,6 +439,11 @@ pub fn run() {
             tauri_commands::get_sales_invoices_archive,
             tauri_commands::get_sales_invoice_details,
             tauri_commands::get_operations_logs,
+            tauri_commands::inventory_fetch_workspace_data,
+            tauri_commands::inventory_create_product,
+            tauri_commands::inventory_create_supplier,
+            tauri_commands::inventory_create_purchase_invoice,
+            tauri_commands::inventory_conduct_periodic_count,
             tauri_commands::check_for_updates,
             tauri_commands::download_and_install_update,
             tauri_commands::restart_app,
