@@ -19,6 +19,23 @@ pub struct InventoryProductDto {
     pub units_per_box: String,
     pub box_selling_price: Option<String>,
     pub min_stock_alert: String,
+    pub category_id: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryCategoryDto {
+    pub id: i32,
+    pub name: String,
+    pub description: Option<String>,
+    pub products_count: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateCategoryInput {
+    pub name: String,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,6 +88,7 @@ pub struct InventoryWorkspaceDataDto {
     pub warehouses: Vec<InventoryWarehouseDto>,
     pub stocks: Vec<InventoryStockDto>,
     pub purchase_invoices: Vec<InventoryPurchaseInvoiceDto>,
+    pub categories: Vec<InventoryCategoryDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,6 +106,7 @@ pub struct CreateProductInput {
     pub units_per_box: Option<String>,
     pub box_selling_price: Option<String>,
     pub min_stock_alert: Option<String>,
+    pub category_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -107,6 +126,7 @@ pub struct UpdateProductInput {
     pub box_selling_price: Option<String>,
     pub min_stock_alert: Option<String>,
     pub stock_quantity: Option<String>,
+    pub category_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -170,7 +190,7 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
     let prod_rows = client
         .query(
             "SELECT id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
-                    cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text \
+                    cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text, category_id \
              FROM products \
              WHERE is_active = true \
              ORDER BY id DESC",
@@ -195,6 +215,7 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
             units_per_box: r.get(10),
             box_selling_price: r.get(11),
             min_stock_alert: r.get(12),
+            category_id: r.get(13),
         })
         .collect();
 
@@ -302,12 +323,36 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
         })
         .collect();
 
+    let cat_rows = client
+        .query(
+            "SELECT c.id, c.name, c.description, \
+                    COUNT(p.id) FILTER (WHERE p.is_active = true) AS products_count \
+             FROM categories c \
+             LEFT JOIN products p ON p.category_id = c.id \
+             GROUP BY c.id, c.name, c.description \
+             ORDER BY c.id DESC",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب قائمة التصنيفات: {}", e))?;
+
+    let categories = cat_rows
+        .into_iter()
+        .map(|r| InventoryCategoryDto {
+            id: r.get(0),
+            name: r.get(1),
+            description: r.get(2),
+            products_count: r.get(3),
+        })
+        .collect();
+
     Ok(InventoryWorkspaceDataDto {
         products,
         suppliers,
         warehouses,
         stocks,
         purchase_invoices,
+        categories,
     })
 }
 
@@ -380,10 +425,10 @@ pub async fn inventory_create_product_db(
     let row = tx
         .query_one(
             "INSERT INTO products \
-                (sku, barcode, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, units_per_box, box_selling_price, min_stock_alert, is_active) \
-             VALUES ($1, $2, $3, $4::text::product_type, $5, $6, $7, $8, $9, $10, $11, $12, true) \
+                (sku, barcode, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, units_per_box, box_selling_price, min_stock_alert, category_id, is_active) \
+             VALUES ($1, $2, $3, $4::text::product_type, $5, $6, $7, $8, $9, $10, $11, $12, $13, true) \
              RETURNING id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
-                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text",
+                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text, category_id",
             &[
                 &sku,
                 &barcode_opt,
@@ -397,6 +442,7 @@ pub async fn inventory_create_product_db(
                 &units_per_box_dec,
                 &box_price_opt,
                 &min_alert_dec,
+                &input.category_id,
             ],
         )
         .await
@@ -432,6 +478,7 @@ pub async fn inventory_create_product_db(
         units_per_box: row.get(10),
         box_selling_price: row.get(11),
         min_stock_alert: row.get(12),
+        category_id: row.get(13),
     })
 }
 
@@ -782,10 +829,10 @@ pub async fn inventory_update_product_db(
             "UPDATE products \
              SET sku = $1, barcode = $2, name = $3, product_type = $4::text::product_type, oem_number = $5, \
                  viscosity_grade = $6, unit = $7, cost_price = $8, selling_price = $9, \
-                 units_per_box = $10, box_selling_price = $11, min_stock_alert = $12, updated_at = NOW() \
-             WHERE id = $13 \
+                 units_per_box = $10, box_selling_price = $11, min_stock_alert = $12, category_id = $13, updated_at = NOW() \
+             WHERE id = $14 \
              RETURNING id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
-                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text",
+                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text, category_id",
             &[
                 &sku,
                 &barcode_opt,
@@ -799,6 +846,7 @@ pub async fn inventory_update_product_db(
                 &units_per_box_dec,
                 &box_price_opt,
                 &min_alert_dec,
+                &input.category_id,
                 &input.id,
             ],
         )
@@ -835,6 +883,7 @@ pub async fn inventory_update_product_db(
         units_per_box: row.get(10),
         box_selling_price: row.get(11),
         min_stock_alert: row.get(12),
+        category_id: row.get(13),
     })
 }
 
@@ -847,5 +896,44 @@ pub async fn inventory_delete_product_db(product_id: i32) -> Result<bool, String
         )
         .await
         .map_err(|e| format!("فشل حذف الصنف: {}", e))?;
+    Ok(affected > 0)
+}
+
+pub async fn inventory_create_category_db(
+    input: CreateCategoryInput,
+) -> Result<InventoryCategoryDto, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("اسم التصنيف مطلوب.".to_string());
+    }
+    let desc_opt = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let client = connect_db().await?;
+    let row = client
+        .query_one(
+            "INSERT INTO categories (name, description) VALUES ($1, $2) RETURNING id, name, description",
+            &[&name, &desc_opt],
+        )
+        .await
+        .map_err(|e| format!("فشل إضافة التصنيف (قد يكون الاسم مكرراً): {}", e))?;
+
+    Ok(InventoryCategoryDto {
+        id: row.get(0),
+        name: row.get(1),
+        description: row.get(2),
+        products_count: 0,
+    })
+}
+
+pub async fn inventory_delete_category_db(category_id: i32) -> Result<bool, String> {
+    let client = connect_db().await?;
+    let affected = client
+        .execute("DELETE FROM categories WHERE id = $1", &[&category_id])
+        .await
+        .map_err(|e| format!("فشل حذف التصنيف: {}", e))?;
     Ok(affected > 0)
 }

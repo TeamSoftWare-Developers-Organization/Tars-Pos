@@ -7,11 +7,13 @@ import {
   FilePlus2,
   Pencil,
   Plus,
+  Tags,
   Trash2,
   Truck,
   X,
 } from "lucide-react";
 import type {
+  InventoryCategoryRow,
   InventoryProductRow,
   InventoryPurchaseInvoiceRow,
   InventoryStockRow,
@@ -20,7 +22,12 @@ import type {
   InventoryWorkspaceService,
 } from "../services/inventory-adapter.service";
 
-export type ActiveInventoryTab = "products" | "purchases" | "suppliers" | "periodic";
+export type ActiveInventoryTab =
+  | "products"
+  | "categories"
+  | "purchases"
+  | "suppliers"
+  | "periodic";
 
 interface InventoryWorkspacePageProps {
   initialTab?: ActiveInventoryTab;
@@ -107,6 +114,12 @@ export function InventoryWorkspacePage({
   const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<
     InventoryPurchaseInvoiceRow[]
   >([]);
+  const [categoriesList, setCategoriesList] = useState<InventoryCategoryRow[]>(
+    []
+  );
+  const [catName, setCatName] = useState("");
+  const [catDesc, setCatDesc] = useState("");
+  const [newCategoryId, setNewCategoryId] = useState<number | "">("");
 
   // نموذج الجرد الدوري
   const [countWarehouseId, setCountWarehouseId] = useState<number>(
@@ -130,6 +143,7 @@ export function InventoryWorkspacePage({
     setWarehousesList(data.warehouses);
     setStocksList(data.stocks);
     setPurchaseInvoicesList(data.purchaseInvoices ?? []);
+    setCategoriesList(data.categories ?? []);
     if (data.warehouses.length > 0) {
       setPurchaseWarehouseId((prev) =>
         data.warehouses.some((w) => w.id === prev) ? prev : data.warehouses[0].id
@@ -139,8 +153,11 @@ export function InventoryWorkspacePage({
       );
     }
     if (data.products.length > 0) {
-      setPurchaseProductId((prev) =>
-        data.products.some((p) => p.id === prev) ? prev : data.products[0].id
+      const nextProd =
+        data.products.find((p) => p.id === purchaseProductId) ?? data.products[0];
+      setPurchaseProductId(nextProd.id);
+      setPurchaseUnitCost((prev) =>
+        !prev || Number.parseFloat(prev) === 0 ? nextProd.costPrice : prev
       );
     }
   };
@@ -171,6 +188,7 @@ export function InventoryWorkspacePage({
         minStockAlert: newMinStock || "5.00",
         unitsPerBox: newUnitsPerBox || "1",
         boxSellingPrice: newBoxPrice || undefined,
+        categoryId: newCategoryId ? Number(newCategoryId) : null,
       });
       setStatusMsg("تمت إضافة الصنف بنجاح.");
       setNewSku("");
@@ -183,6 +201,7 @@ export function InventoryWorkspacePage({
       setNewMinStock("5.00");
       setNewUnitsPerBox("1");
       setNewBoxPrice("");
+      setNewCategoryId("");
       await reloadData();
       if (onDataChanged) await onDataChanged();
     } catch (err) {
@@ -314,10 +333,58 @@ export function InventoryWorkspacePage({
           },
         ],
       });
-      setPurchaseInvNo("");
       await reloadData();
+      setPurchaseInvNo("");
+      setPurchaseSupplierId("");
+      setPurchaseQty("");
+      setPurchaseUnitCost("");
+      setPurchasePaid("");
       if (onDataChanged) await onDataChanged();
       setStatusMsg("تم تسجيل فاتورة المشتريات وتحديث رصيد المخزن والجرد المستمر بنجاح.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!service?.createCategory) {
+      return setErrorMsg("خدمة إضافة التصنيفات غير مرتبطة.");
+    }
+    if (!catName.trim()) {
+      return setErrorMsg("يرجى إدخال اسم التصنيف.");
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await service.createCategory({
+        name: catName.trim(),
+        description: catDesc.trim() || undefined,
+      });
+      setCatName("");
+      setCatDesc("");
+      await reloadData();
+      setStatusMsg("تمت إضافة التصنيف بنجاح.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat: InventoryCategoryRow) => {
+    if (!service?.deleteCategory) return;
+    if (!window.confirm(`هل تريد حذف التصنيف "${cat.name}"؟`)) return;
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await service.deleteCategory(cat.id);
+      await reloadData();
+      setStatusMsg(`تم حذف التصنيف "${cat.name}".`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -365,6 +432,7 @@ export function InventoryWorkspacePage({
         {(
           [
             ["products", "الأصناف", Boxes],
+            ["categories", "التصنيفات", Tags],
             ["purchases", "فواتير المشتريات", FilePlus2],
             ["suppliers", "الموردون", Truck],
             ["periodic", "الجرد الدوري والفروقات", ClipboardCheck],
@@ -433,6 +501,20 @@ export function InventoryWorkspacePage({
               <option value="spare_part">فلتر (زيت / هواء / وقود / مكيف)</option>
               <option value="accessory">إضافات ومواد صيانة</option>
               <option value="service">خدمة تغيير زيت / مصنعية</option>
+            </select>
+            <select
+              value={newCategoryId}
+              onChange={(e) =>
+                setNewCategoryId(e.target.value ? Number(e.target.value) : "")
+              }
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">اختر التصنيف (اختياري)</option>
+              {categoriesList.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             </select>
             <input
               placeholder="اللزوجة (5W-30) أو رقم الفلتر"
@@ -564,6 +646,86 @@ export function InventoryWorkspacePage({
         </div>
       )}
 
+      {/* قسم التصنيفات */}
+      {subTab === "categories" && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleAddCategory}
+            className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <input
+              required
+              placeholder="اسم التصنيف (مثال: زيوت محركات، فلاتر زيت، إضافات)"
+              value={catName}
+              onChange={(e) => setCatName(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              placeholder="وصف التصنيف (اختياري)"
+              value={catDesc}
+              onChange={(e) => setCatDesc(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              <span>إضافة تصنيف جديد</span>
+            </button>
+          </form>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="mb-3 text-base font-extrabold text-slate-900 dark:text-white">
+              قائمة التصنيفات ({categoriesList.length})
+            </h3>
+            {categoriesList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                لا توجد تصنيفات مضافة بعد. أضف أول تصنيف من الأعلى.
+              </div>
+            ) : (
+              <table className="w-full text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <th className="px-3 py-2.5">اسم التصنيف</th>
+                    <th className="px-3 py-2.5">الوصف</th>
+                    <th className="px-3 py-2.5 text-center">عدد الأصناف</th>
+                    <th className="px-3 py-2.5 text-center">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {categoriesList.map((cat) => (
+                    <tr key={cat.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-3 py-2.5 font-bold text-slate-900 dark:text-white">
+                        {cat.name}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                        {cat.description || "—"}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold text-amber-700 dark:text-amber-400">
+                        {cat.productsCount}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDeleteCategory(cat)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/40 dark:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 2. قسم فواتير المشتريات */}
       {subTab === "purchases" && (
         <div className="space-y-4">
@@ -604,7 +766,18 @@ export function InventoryWorkspacePage({
             </select>
             <select
               value={purchaseProductId}
-              onChange={(e) => setPurchaseProductId(Number(e.target.value))}
+              onChange={(e) => {
+                const nextId = Number(e.target.value);
+                setPurchaseProductId(nextId);
+                const selectedProd = productsList.find((p) => p.id === nextId);
+                if (selectedProd) {
+                  setPurchaseUnitCost(selectedProd.costPrice);
+                  const qtyNum = Number.parseFloat(purchaseQty) || 1;
+                  const costNum = Number.parseFloat(selectedProd.costPrice) || 0;
+                  if (!purchaseQty) setPurchaseQty("1");
+                  setPurchasePaid((qtyNum * costNum).toFixed(2));
+                }
+              }}
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             >
               {productsList.map((p) => (
@@ -618,7 +791,13 @@ export function InventoryWorkspacePage({
               step="0.1"
               placeholder="الكمية المورّدة"
               value={purchaseQty}
-              onChange={(e) => setPurchaseQty(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPurchaseQty(val);
+                const qtyNum = Number.parseFloat(val) || 0;
+                const costNum = Number.parseFloat(purchaseUnitCost) || 0;
+                setPurchasePaid((qtyNum * costNum).toFixed(2));
+              }}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
             <input
@@ -626,7 +805,13 @@ export function InventoryWorkspacePage({
               step="0.01"
               placeholder="تكلفة الوحدة"
               value={purchaseUnitCost}
-              onChange={(e) => setPurchaseUnitCost(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPurchaseUnitCost(val);
+                const qtyNum = Number.parseFloat(purchaseQty) || 0;
+                const costNum = Number.parseFloat(val) || 0;
+                setPurchasePaid((qtyNum * costNum).toFixed(2));
+              }}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
             <input

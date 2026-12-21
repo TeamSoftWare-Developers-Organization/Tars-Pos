@@ -28,6 +28,14 @@ export interface InventoryProductRow {
   unitsPerBox?: string;
   boxSellingPrice?: string | null;
   minStockAlert: string;
+  categoryId?: number | null;
+}
+
+export interface InventoryCategoryRow {
+  id: number;
+  name: string;
+  description: string | null;
+  productsCount: number;
 }
 
 export interface InventorySupplierRow {
@@ -71,7 +79,13 @@ export interface InventoryWorkspaceService {
     warehouses: InventoryWarehouseRow[];
     stocks: InventoryStockRow[];
     purchaseInvoices?: InventoryPurchaseInvoiceRow[];
+    categories?: InventoryCategoryRow[];
   }>;
+  createCategory?: (input: {
+    name: string;
+    description?: string;
+  }) => Promise<InventoryCategoryRow>;
+  deleteCategory?: (categoryId: number) => Promise<boolean>;
   createSupplier: (input: {
     name: string;
     phone?: string;
@@ -90,6 +104,7 @@ export interface InventoryWorkspaceService {
     unitsPerBox?: string;
     boxSellingPrice?: string;
     minStockAlert?: string;
+    categoryId?: number | null;
   }) => Promise<InventoryProductRow>;
   updateProduct?: (input: {
     id: number;
@@ -106,6 +121,7 @@ export interface InventoryWorkspaceService {
     boxSellingPrice?: string;
     minStockAlert?: string;
     stockQuantity?: string;
+    categoryId?: number | null;
   }) => Promise<InventoryProductRow>;
   deleteProduct?: (productId: number) => Promise<boolean>;
   createPurchaseInvoice: (input: CreatePurchaseInvoiceInput) => Promise<unknown>;
@@ -249,6 +265,7 @@ export const tauriInventoryService: InventoryWorkspaceService = {
         warehouses: InventoryWarehouseRow[];
         stocks: InventoryStockRow[];
         purchaseInvoices?: InventoryPurchaseInvoiceRow[];
+        categories?: InventoryCategoryRow[];
       }>("inventory_fetch_workspace_data");
     }
     return {
@@ -257,7 +274,22 @@ export const tauriInventoryService: InventoryWorkspaceService = {
       warehouses: [{ id: 1, code: "WH_MAIN", name: "المخزن الرئيسي", isMain: true }],
       stocks: [],
       purchaseInvoices: [],
+      categories: [],
     };
+  },
+
+  async createCategory(input) {
+    if (isTauriRuntime()) {
+      return invoke<InventoryCategoryRow>("inventory_create_category", { input });
+    }
+    throw new Error("إدارة التصنيفات تتطلب تشغيل تطبيق سطح المكتب Tauri.");
+  },
+
+  async deleteCategory(categoryId) {
+    if (isTauriRuntime()) {
+      return invoke<boolean>("inventory_delete_category", { categoryId });
+    }
+    throw new Error("حذف التصنيف يتطلب تشغيل تطبيق سطح المكتب Tauri.");
   },
 
   async createSupplier(input) {

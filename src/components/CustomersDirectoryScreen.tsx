@@ -409,14 +409,6 @@ export const CustomersDirectoryScreen: React.FC<
                 />
               </label>
               <label className="block text-xs font-bold sm:col-span-2">
-                <span className="mb-1 block">السيارة / المركبة (اختياري)</span>
-                <input
-                  value={vehicleInfo}
-                  onChange={(e) => setVehicleInfo(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-                />
-              </label>
-              <label className="block text-xs font-bold sm:col-span-2">
                 <span className="mb-1 block">ملاحظات</span>
                 <input
                   value={notes}
