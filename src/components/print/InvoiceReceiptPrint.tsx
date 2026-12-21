@@ -38,10 +38,10 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
       <div className="mb-6 flex items-start justify-between border-b-2 border-black pb-4">
         <div>
           <h1 className="text-3xl font-black tracking-tight text-black">
-            Tars POS — تَرس
+            ترس للزيوت والفلاتر
           </h1>
-          <p className="mt-1 text-base font-semibold text-gray-800">
-            للزيوت والفلاتر الأصلية
+          <p className="mt-1 text-sm font-bold text-gray-700">
+            Tars POS — نظام إدارة المبيعات والمخزون
           </p>
         </div>
 
@@ -118,10 +118,10 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
                   {item.quantity}
                 </td>
                 <td className="border border-black px-3 py-2.5 text-center font-mono">
-                  {item.unitPrice}
+                  {item.unitPrice} د.ل
                 </td>
                 <td className="border border-black px-3 py-2.5 text-left font-mono font-bold">
-                  {item.lineTotal}
+                  {item.lineTotal} د.ل
                 </td>
               </tr>
             ))
@@ -139,7 +139,7 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
           <div className="space-y-2">
             <div className="flex justify-between">
               <span>مدفوع كاش (نقدي):</span>
-              <span className="font-mono font-bold">{data.cashPaid}</span>
+              <span className="font-mono font-bold">{data.cashPaid} د.ل</span>
             </div>
             {Number(data.bankTransferPaid) > 0 && (
               <div className="flex justify-between">
@@ -148,7 +148,7 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
                   {data.bankTransferRef ? `(${data.bankTransferRef})` : ""}:
                 </span>
                 <span className="font-mono font-bold">
-                  {data.bankTransferPaid}
+                  {data.bankTransferPaid} د.ل
                 </span>
               </div>
             )}
@@ -157,13 +157,13 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
                 <span>
                   بطاقة {data.cardRef ? `(${data.cardRef})` : ""}:
                 </span>
-                <span className="font-mono font-bold">{data.cardPaid}</span>
+                <span className="font-mono font-bold">{data.cardPaid} د.ل</span>
               </div>
             )}
             {Number(data.remainingCredit) > 0 && (
               <div className="flex justify-between border-t border-dashed border-black/40 pt-2 font-extrabold">
                 <span>المتبقي آجل (ذمة العميل):</span>
-                <span className="font-mono">{data.remainingCredit}</span>
+                <span className="font-mono">{data.remainingCredit} د.ل</span>
               </div>
             )}
           </div>
@@ -177,25 +177,25 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
           <div className="space-y-2">
             <div className="flex justify-between">
               <span>المجموع الفرعي:</span>
-              <span className="font-mono font-bold">{data.subtotal}</span>
+              <span className="font-mono font-bold">{data.subtotal} د.ل</span>
             </div>
             {Number(data.discountAmount) > 0 && (
               <div className="flex justify-between">
                 <span>الخصم:</span>
                 <span dir="ltr" className="font-mono font-bold">
-                  {data.discountAmount.replace(/^-/, "")}
+                  {data.discountAmount.replace(/^-/, "")} د.ل
                 </span>
               </div>
             )}
             {Number(data.taxAmount) > 0 && (
               <div className="flex justify-between">
                 <span>الضريبة:</span>
-                <span className="font-mono font-bold">{data.taxAmount}</span>
+                <span className="font-mono font-bold">{data.taxAmount} د.ل</span>
               </div>
             )}
             <div className="mt-2 flex justify-between border-t-2 border-black pt-2.5 text-lg font-black text-black">
               <span>الصافي النهائي:</span>
-              <span className="font-mono">{data.totalAmount}</span>
+              <span className="font-mono">{data.totalAmount} د.ل</span>
             </div>
           </div>
         </div>
@@ -208,13 +208,13 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
           <div className="mx-auto mt-8 w-48 border-b border-black" />
         </div>
         <div>
-          <p className="font-bold">توقيع المستلم</p>
+          <p className="font-bold">توقيع العميل / المستلم</p>
           <div className="mx-auto mt-8 w-48 border-b border-black" />
         </div>
       </div>
 
       <p className="mt-10 border-t border-dashed border-black pt-3 text-center text-sm font-semibold text-gray-800">
-        شكراً لتعاملكم مع Tars POS — تَرس للزيوت والفلاتر الأصلية
+        شكراً لتعاملكم مع ترس للزيوت والفلاتر
       </p>
     </div>
   );

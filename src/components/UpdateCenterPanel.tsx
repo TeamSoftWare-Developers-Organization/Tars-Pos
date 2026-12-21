@@ -9,12 +9,14 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type {
+  GitUpdateSummary,
   OpenShiftDto,
   UpdateCheckResult,
   UpdateProgressPayload,
 } from "../tauri-types";
 import {
   checkForUpdates,
+  checkGitUpdates,
   downloadAndInstallUpdate,
   onUpdateProgress,
   restartApp,
@@ -35,6 +37,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   const [checkResult, setCheckResult] = useState<UpdateCheckResult | null>(
     null
   );
+  const [gitUpdate, setGitUpdate] = useState<GitUpdateSummary | null>(null);
   const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -48,6 +51,9 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
     }).then((fn) => {
       unlisten = fn;
     });
+    checkGitUpdates()
+      .then((res) => setGitUpdate(res))
+      .catch(() => {});
     return () => {
       if (unlisten) unlisten();
     };
@@ -58,9 +64,13 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const res = await checkForUpdates();
+      const [res, gitRes] = await Promise.all([
+        checkForUpdates(),
+        checkGitUpdates().catch(() => null),
+      ]);
       setCheckResult(res);
-      if (!res.updateAvailable) {
+      if (gitRes) setGitUpdate(gitRes);
+      if (!res.updateAvailable && !(gitRes?.updateAvailable)) {
         setStatusMessage(
           `أنت تستخدم أحدث إصدار متاح (${res.currentVersion}).`
         );
@@ -179,6 +189,45 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
         <div className="flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
           <AlertTriangle className="h-5 w-5 shrink-0" />
           <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* Available Git Updates (Fetched without auto-merge) */}
+      {gitUpdate?.updateAvailable && (
+        <div className="space-y-3 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm dark:border-amber-900/60 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                {gitUpdate.status}
+              </span>
+              <span className="text-sm font-extrabold text-slate-900 dark:text-white">
+                تحديثات واردة من المستودع ({gitUpdate.branch}) — {gitUpdate.pendingCount} تحديثات بانتظار الموافقة
+              </span>
+            </div>
+            {gitUpdate.latestRef && (
+              <span className="rounded-lg bg-slate-100 px-3 py-1 font-mono text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {gitUpdate.latestRef}
+              </span>
+            )}
+          </div>
+          <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+            {gitUpdate.commits.map((c) => (
+              <div
+                key={c.hash}
+                className="flex items-start justify-between gap-3 border-b border-slate-200/70 pb-1.5 last:border-b-0 last:pb-0 dark:border-slate-700/60"
+              >
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  <code className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[11px] text-slate-800 dark:bg-slate-700 dark:text-slate-200">
+                    {c.hash}
+                  </code>
+                  {c.message}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                  {c.date.slice(0, 10)}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

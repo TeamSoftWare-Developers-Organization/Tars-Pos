@@ -10,7 +10,7 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 10mm;
+    margin: 0;
   }
 
   body {
@@ -65,7 +65,8 @@
     width: 100%;
     max-width: 100%;
     margin: 0;
-    font-size: 14px;
+    padding: 12mm 14mm;
+    font-size: 13.5px;
     line-height: 1.65;
     direction: rtl;
     color: #000000;
@@ -75,11 +76,13 @@
   .a4-closing-report,
   .report-a4 {
     width: 100%;
-    max-width: 190mm;
+    max-width: 210mm;
     margin: 0 auto;
+    padding: 12mm 14mm;
     font-size: 12px;
     line-height: 1.6;
     direction: rtl;
     color: #000000;
+    box-sizing: border-box;
   }
 }

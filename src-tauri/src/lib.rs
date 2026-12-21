@@ -57,7 +57,7 @@ use commands::sales_and_receipts::{
     CreateSalesInvoiceResult, CustomerDebtDto, CustomerStatementEntryDto, OpenShiftDto,
     PosBootstrapData, UpdateCustomerRequest,
 };
-use commands::updater::UpdateCheckResult;
+use commands::updater::{GitUpdateSummary, UpdateCheckResult};
 
 // ==========================================
 // أوامر Tauri الرسمية (تُفعّل مع feature = "desktop")
@@ -367,6 +367,11 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
     commands::updater::check_for_updates_stub().await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn check_git_updates() -> Result<GitUpdateSummary, String> {
+    commands::updater::check_git_updates_impl().await
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn download_and_install_update(
@@ -501,6 +506,7 @@ pub fn run() {
             tauri_commands::inventory_update_product,
             tauri_commands::inventory_delete_product,
             tauri_commands::check_for_updates,
+            tauri_commands::check_git_updates,
             tauri_commands::download_and_install_update,
             tauri_commands::restart_app,
             licensing::check_app_license,

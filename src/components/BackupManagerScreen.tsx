@@ -6,6 +6,7 @@ import {
   HardDriveDownload,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import type { BackupLogDto, BackupProfileDto } from "../tauri-types";
 import {
@@ -49,6 +50,14 @@ export const BackupManagerScreen: React.FC = () => {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = window.setTimeout(() => {
+      setSuccessMsg(null);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [successMsg]);
 
   const handleDbTypeChange = (type: "postgresql" | "sqlite" | "mysql") => {
     setDbType(type);
@@ -111,9 +120,19 @@ export const BackupManagerScreen: React.FC = () => {
   return (
     <div className="space-y-5">
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
-          <CheckCircle2 className="h-5 w-5 shrink-0" />
-          <span>{successMsg}</span>
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-5 w-5 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg(null)}
+            aria-label="إغلاق التنبيه"
+            className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
       {error && (

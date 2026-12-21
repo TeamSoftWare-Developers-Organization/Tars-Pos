@@ -13,6 +13,26 @@ pub struct UpdateCheckResult {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GitCommitUpdateItem {
+    pub hash: String,
+    pub message: String,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUpdateSummary {
+    pub status: String,
+    pub update_available: bool,
+    pub pending_count: usize,
+    pub latest_ref: Option<String>,
+    pub branch: String,
+    pub summary: String,
+    pub commits: Vec<GitCommitUpdateItem>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateProgressPayload {
     pub stage: String, // "checking" | "downloading" | "installing" | "completed"
     pub downloaded_bytes: u64,
@@ -196,5 +216,83 @@ pub async fn check_for_updates_stub() -> Result<UpdateCheckResult, String> {
         date: None,
         notes: None,
         repo_url: format!("https://github.com/{}/releases", GITHUB_RELEASES_REPO),
+    })
+}
+
+fn run_git_command(args: &[&str]) -> Result<String, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("تعذر تنفيذ git: {}", e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "فشل تنفيذ أمر git".to_string()
+        } else {
+            stderr
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+pub async fn check_git_updates_impl() -> Result<GitUpdateSummary, String> {
+    // سحب بيانات المستودع البعيد فقط دون دمج (بدون git pull)
+    let _ = run_git_command(&["fetch", "origin"]);
+
+    let log_output = run_git_command(&["log", "--pretty=format:%h|%s|%ci", "HEAD..origin/main"])
+        .unwrap_or_default();
+
+    let mut commits = Vec::new();
+    for line in log_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.splitn(3, '|').collect();
+        commits.push(GitCommitUpdateItem {
+            hash: parts.first().copied().unwrap_or("").to_string(),
+            message: parts.get(1).copied().unwrap_or("").to_string(),
+            date: parts.get(2).copied().unwrap_or("").to_string(),
+        });
+    }
+
+    let latest_ref = run_git_command(&["describe", "--tags", "--abbrev=0", "origin/main"])
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| commits.first().map(|c| c.hash.clone()));
+
+    let pending_count = commits.len();
+    let update_available = pending_count > 0;
+    let status = if update_available {
+        "متاح للتحديث".to_string()
+    } else {
+        "محدّث".to_string()
+    };
+
+    let summary = if update_available {
+        commits
+            .iter()
+            .map(|c| format!("• [{}] {}", c.hash, c.message))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        "لا توجد تحديثات معلّقة على الفرع البعيد origin/main.".to_string()
+    };
+
+    Ok(GitUpdateSummary {
+        status,
+        update_available,
+        pending_count,
+        latest_ref,
+        branch: "origin/main".to_string(),
+        summary,
+        commits,
     })
 }

@@ -52,6 +52,17 @@ interface PosScreenProps {
 
 type PaymentMode = "cash" | "bank_transfer" | "credit" | "split";
 
+function formatUnitLabel(unit?: string | null): string {
+  const normalized = (unit || "").trim().toLowerCase();
+  if (!normalized || normalized === "piece" || normalized === "pcs") {
+    return "قطعة";
+  }
+  if (normalized === "box" || normalized === "carton") {
+    return "صندوق";
+  }
+  return unit!.trim();
+}
+
 export const PosScreen: React.FC<PosScreenProps> = ({
   openShift,
   products,
@@ -595,7 +606,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         </span>
                       ) : (
                         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          المتاح: {product.stockQuantity} {product.unit}
+                          المتاح: {product.stockQuantity} {formatUnitLabel(product.unit)}
                         </span>
                       )}
                     </div>
@@ -604,7 +615,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                     </h3>
                     {Number(product.unitsPerBox) > 1 && (
                       <p className="mt-1 text-[11px] font-semibold text-sky-700 dark:text-sky-400">
-                        الصندوق = {product.unitsPerBox} {product.unit}
+                        الصندوق = {product.unitsPerBox} {formatUnitLabel(product.unit)}
                       </p>
                     )}
                   </div>
@@ -686,25 +697,47 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         {item.product.name}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {item.unitPrice.toFixed(3)} × {item.quantity} (
+                        {item.unitPrice.toFixed(3)} د.ل × {item.quantity} (
                         {item.saleUnit === "box"
-                          ? `صندوق × ${item.product.unitsPerBox}`
-                          : item.product.unit}
+                          ? `صندوق × ${item.product.unitsPerBox} قطعة`
+                          : formatUnitLabel(item.product.unit)}
                         ) = {(item.unitPrice * item.quantity).toFixed(3)} د.ل
                       </p>
+                      {item.saleUnit === "box" && Number(item.product.unitsPerBox) > 1 && (
+                        <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                          يُخصم من المخزون: {item.quantity * Number(item.product.unitsPerBox)} قطعة
+                        </p>
+                      )}
                       {Number(item.product.unitsPerBox) > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => toggleSaleUnit(item.product.id)}
-                          className="mt-1 inline-flex items-center gap-1 rounded-lg bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-200 dark:bg-sky-950/60 dark:text-sky-300"
-                        >
-                          <Box className="h-3 w-3" />
-                          <span>
-                            {item.saleUnit === "box"
-                              ? "تبديل إلى قطعة"
-                              : `تبديل إلى صندوق (${item.product.unitsPerBox})`}
-                          </span>
-                        </button>
+                        <div className="mt-1.5 inline-flex items-center overflow-hidden rounded-lg border border-sky-200 bg-white dark:border-sky-800 dark:bg-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.saleUnit !== "piece") toggleSaleUnit(item.product.id);
+                            }}
+                            className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                              item.saleUnit === "piece"
+                                ? "bg-amber-600 text-white"
+                                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            قطعة
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.saleUnit !== "box") toggleSaleUnit(item.product.id);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold transition ${
+                              item.saleUnit === "box"
+                                ? "bg-sky-600 text-white"
+                                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <Box className="h-3 w-3" />
+                            <span>صندوق ({item.product.unitsPerBox})</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                     <div className="flex items-center gap-2">

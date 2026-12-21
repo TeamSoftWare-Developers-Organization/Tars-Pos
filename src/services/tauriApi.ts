@@ -32,6 +32,7 @@ import type {
   TransportExpenseDto,
   UpdateCustomerRequest,
   UpdateCheckResult,
+  GitUpdateSummary,
   UpdateProgressPayload,
 } from "../tauri-types";
 
@@ -763,12 +764,27 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_for_updates");
   }
   return {
-    currentVersion: "0.1.0",
+    currentVersion: "1.0.16",
     updateAvailable: false,
     latestVersion: null,
     date: null,
     notes: null,
     repoUrl: "https://github.com/TeamSoftWare-Developers-Organization/Tars-Pos/releases",
+  };
+}
+
+export async function checkGitUpdates(): Promise<GitUpdateSummary> {
+  if (isTauriRuntime()) {
+    return invoke<GitUpdateSummary>("check_git_updates");
+  }
+  return {
+    status: "محدّث",
+    updateAvailable: false,
+    pendingCount: 0,
+    latestRef: null,
+    branch: "origin/main",
+    summary: "لا توجد تحديثات معلّقة على الفرع البعيد origin/main.",
+    commits: [],
   };
 }
 

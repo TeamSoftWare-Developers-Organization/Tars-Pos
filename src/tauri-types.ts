@@ -511,6 +511,22 @@ export interface UpdateCheckResult {
   repoUrl: string;
 }
 
+export interface GitCommitUpdateItem {
+  hash: string;
+  message: string;
+  date: string;
+}
+
+export interface GitUpdateSummary {
+  status: string;
+  updateAvailable: boolean;
+  pendingCount: number;
+  latestRef: string | null;
+  branch: string;
+  summary: string;
+  commits: GitCommitUpdateItem[];
+}
+
 export interface UpdateProgressPayload {
   stage: "checking" | "downloading" | "installing" | "completed" | string;
   downloadedBytes: number;
