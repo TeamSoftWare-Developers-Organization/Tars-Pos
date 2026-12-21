@@ -414,6 +414,14 @@ pub fn run() {
             let res_dir = app.path().resource_dir().ok();
             let bin_dir = resolve_pg_bin_dir(res_dir.as_deref());
 
+            // إتاحة أدوات PostgreSQL المدمجة (pg_dump / pg_restore / psql) لجميع وحدات النسخ الاحتياطي والذكاء الاصطناعي
+            if bin_dir.exists() {
+                std::env::set_var("PG_BIN_DIR", &bin_dir);
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                let current_path = std::env::var("PATH").unwrap_or_default();
+                std::env::set_var("PATH", format!("{}{}{}", bin_dir.display(), sep, current_path));
+            }
+
             // نطاق Mutex قصير ومحدود لاستخراج نسخة قبل تشغيل pg_ctl
             let cfg_clone = {
                 let state = app.state::<PgRuntimeState>();

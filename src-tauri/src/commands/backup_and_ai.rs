@@ -5,8 +5,23 @@ use std::path::PathBuf;
 use tokio::fs;
 use tokio::process::Command;
 
+fn resolve_pg_tool(program: &str) -> PathBuf {
+    let exe_name = if cfg!(windows) && !program.ends_with(".exe") {
+        format!("{}.exe", program)
+    } else {
+        program.to_string()
+    };
+    if let Ok(pg_bin_dir) = env::var("PG_BIN_DIR") {
+        let candidate = PathBuf::from(pg_bin_dir).join(&exe_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(program)
+}
+
 fn new_hidden_tokio_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(resolve_pg_tool(program));
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(0x08000000);

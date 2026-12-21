@@ -6,8 +6,23 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn resolve_pg_tool(program: &str) -> PathBuf {
+    let exe_name = if cfg!(windows) && !program.ends_with(".exe") {
+        format!("{}.exe", program)
+    } else {
+        program.to_string()
+    };
+    if let Ok(pg_bin_dir) = env::var("PG_BIN_DIR") {
+        let candidate = PathBuf::from(pg_bin_dir).join(&exe_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(program)
+}
+
 fn new_hidden_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(resolve_pg_tool(program));
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
