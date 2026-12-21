@@ -366,6 +366,7 @@ export function AppShell({
             <PosScreen
               openShift={data.openShift}
               products={data.products}
+              categories={data.categories ?? []}
               customers={data.customers}
               defaultWarehouseId={data.defaultWarehouseId}
               nextInvoiceNumber={data.nextInvoiceNumber}

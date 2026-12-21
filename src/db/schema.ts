@@ -192,6 +192,7 @@ export const categories = pgTable("categories", {
   name: varchar("name", { length: 120 }).notNull().unique(),
   parentId: integer("parent_id"),
   description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -28,6 +28,7 @@ import type {
   CustomerDebtDto,
   DailyClosingSummary,
   OpenShiftDto,
+  PosCategoryDto,
   PosProductDto,
   SalePaymentInput,
 } from "../tauri-types";
@@ -44,6 +45,7 @@ interface CartItem {
 interface PosScreenProps {
   openShift: OpenShiftDto | null;
   products: PosProductDto[];
+  categories?: PosCategoryDto[];
   customers: CustomerDebtDto[];
   defaultWarehouseId: number;
   nextInvoiceNumber?: string;
@@ -67,6 +69,7 @@ function formatUnitLabel(unit?: string | null): string {
 export const PosScreen: React.FC<PosScreenProps> = ({
   openShift,
   products,
+  categories = [],
   customers,
   defaultWarehouseId,
   nextInvoiceNumber = "INV-0001",
@@ -74,6 +77,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   onNavigateToDailyClosing,
 }) => {
   const [search, setSearch] = useState("");
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | "all">("all");
   const [stockFilter, setStockFilter] = useState<
     "all" | "low" | "out" | "boxed"
   >("all");
@@ -156,6 +160,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         (p.barcode && p.barcode.toLowerCase().includes(q));
       if (!matchesSearch) return false;
 
+      if (
+        selectedCategoryId !== "all" &&
+        Number(p.categoryId || 0) !== selectedCategoryId
+      ) {
+        return false;
+      }
+
       const qty = Number(p.stockQuantity);
       const min = Number(p.minStockAlert);
       if (stockFilter === "low") {
@@ -169,7 +180,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       }
       return true;
     });
-  }, [products, search, stockFilter]);
+  }, [products, search, stockFilter, selectedCategoryId]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const paginatedProducts = useMemo(() => {
@@ -577,6 +588,25 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 {f.label}
               </button>
             ))}
+            {categories.length > 0 && (
+              <select
+                value={selectedCategoryId}
+                onChange={(e) => {
+                  setSelectedCategoryId(
+                    e.target.value === "all" ? "all" : Number(e.target.value)
+                  );
+                  setPage(1);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">كل التصنيفات</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

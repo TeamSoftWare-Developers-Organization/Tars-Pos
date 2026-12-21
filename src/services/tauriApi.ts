@@ -163,6 +163,7 @@ export async function getPosBootstrapData(): Promise<PosBootstrapData> {
   return {
     openShift: mockShift,
     products: [...mockProducts],
+    categories: [],
     customers: mockCustomers.map((c) => ({ ...c })),
     defaultWarehouseId: 1,
     nextInvoiceNumber: "INV-0001",

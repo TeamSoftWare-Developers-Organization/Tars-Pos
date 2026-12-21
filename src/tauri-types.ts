@@ -176,12 +176,19 @@ export interface CustomerStatementEntryDto {
   notes: string | null;
 }
 
+export interface PosCategoryDto {
+  id: number;
+  name: string;
+}
+
 export interface PosProductDto {
   id: number;
   sku: string;
   barcode: string | null;
   name: string;
   productType: string;
+  categoryId?: number | null;
+  categoryName?: string | null;
   unit: string;
   costPrice: string;
   sellingPrice: string;
@@ -202,6 +209,7 @@ export interface OpenShiftDto {
 export interface PosBootstrapData {
   openShift: OpenShiftDto | null;
   products: PosProductDto[];
+  categories?: PosCategoryDto[];
   customers: CustomerDebtDto[];
   defaultWarehouseId: number;
   nextInvoiceNumber?: string;

@@ -221,6 +221,8 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
             "created_at" timestamptz DEFAULT now() NOT NULL
         );
 
+        ALTER TABLE "categories" ADD COLUMN IF NOT EXISTS "is_active" boolean DEFAULT true NOT NULL;
+
         CREATE SEQUENCE IF NOT EXISTS "sales_invoice_seq" START WITH 1 INCREMENT BY 1;
         SELECT setval(
             'sales_invoice_seq',

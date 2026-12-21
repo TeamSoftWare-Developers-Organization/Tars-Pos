@@ -143,12 +143,21 @@ pub struct CustomerStatementEntryDto {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PosCategoryDto {
+    pub id: i32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PosProductDto {
     pub id: i32,
     pub sku: String,
     pub barcode: Option<String>,
     pub name: String,
     pub product_type: String,
+    pub category_id: Option<i32>,
+    pub category_name: Option<String>,
     pub unit: String,
     pub cost_price: String,
     pub selling_price: String,
@@ -173,6 +182,7 @@ pub struct OpenShiftDto {
 pub struct PosBootstrapData {
     pub open_shift: Option<OpenShiftDto>,
     pub products: Vec<PosProductDto>,
+    pub categories: Vec<PosCategoryDto>,
     pub customers: Vec<CustomerDebtDto>,
     pub default_warehouse_id: i32,
     pub next_invoice_number: String,
@@ -1180,12 +1190,13 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
 
     let prod_rows = client
         .query(
-            "SELECT p.id, p.sku, p.barcode, p.name, p.product_type::text, p.unit,
+            "SELECT p.id, p.sku, p.barcode, p.name, p.product_type::text, p.category_id, c.name, p.unit,
                     p.cost_price::text, p.selling_price::text,
                     p.units_per_box::text, p.box_selling_price::text,
                     p.min_stock_alert::text,
                     COALESCE(ws.quantity, 0)::text AS stock_qty
              FROM products p
+             LEFT JOIN categories c ON c.id = p.category_id
              LEFT JOIN warehouse_stock ws ON ws.product_id = p.id AND ws.warehouse_id = $1
              WHERE p.is_active = true
              ORDER BY p.name ASC",
@@ -1202,13 +1213,30 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
             barcode: row.get(2),
             name: row.get(3),
             product_type: row.get(4),
-            unit: row.get(5),
-            cost_price: row.get(6),
-            selling_price: row.get(7),
-            units_per_box: row.get(8),
-            box_selling_price: row.get(9),
-            min_stock_alert: row.get(10),
-            stock_quantity: row.get(11),
+            category_id: row.get(5),
+            category_name: row.get(6),
+            unit: row.get(7),
+            cost_price: row.get(8),
+            selling_price: row.get(9),
+            units_per_box: row.get(10),
+            box_selling_price: row.get(11),
+            min_stock_alert: row.get(12),
+            stock_quantity: row.get(13),
+        })
+        .collect();
+
+    let cat_rows = client
+        .query(
+            "SELECT id, name FROM categories WHERE is_active = true ORDER BY name ASC",
+            &[],
+        )
+        .await
+        .unwrap_or_default();
+    let categories = cat_rows
+        .into_iter()
+        .map(|r| PosCategoryDto {
+            id: r.get(0),
+            name: r.get(1),
         })
         .collect();
 
@@ -1234,6 +1262,7 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
     Ok(PosBootstrapData {
         open_shift,
         products,
+        categories,
         customers,
         default_warehouse_id,
         next_invoice_number,
