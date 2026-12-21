@@ -64,6 +64,26 @@ async function invokeTauriCommand<T>(
   throw new Error("Tauri runtime unavailable");
 }
 
+function normalizeNonNegativeCashVariances(
+  v: DailyClosingVariances
+): DailyClosingVariances {
+  const expCashNum = Math.abs(Number.parseFloat(v.expectedCash || "0") || 0);
+  const actCashNum = Number.parseFloat(v.actualCash || "0") || 0;
+  const cashVarNum = actCashNum - expCashNum;
+  const transVarNum = Number.parseFloat(v.transferVariance || "0") || 0;
+  const credVarNum = Number.parseFloat(v.creditVariance || "0") || 0;
+
+  return {
+    ...v,
+    expectedCash: expCashNum.toFixed(2),
+    cashVariance: cashVarNum.toFixed(2),
+    hasAnyVariance:
+      Math.abs(cashVarNum) > 0.001 ||
+      Math.abs(transVarNum) > 0.001 ||
+      Math.abs(credVarNum) > 0.001,
+  };
+}
+
 function localDecimalFallback(
   req: DailyClosingVariancesRequest
 ): DailyClosingVariances {
@@ -73,7 +93,9 @@ function localDecimalFallback(
   };
   const fmt = (n: number) => n.toFixed(2);
 
-  const expectedCash = num(req.openingCash) + num(req.cashIn) - num(req.cashOut);
+  const expectedCash = Math.abs(
+    num(req.openingCash) + num(req.cashIn) - num(req.cashOut)
+  );
   const actualCash = num(req.actualCash);
   const cashVariance = actualCash - expectedCash;
 
@@ -175,10 +197,11 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
       setTotalSalesAmount(snapshot.totalSalesAmount);
       setSalesList(snapshot.sales);
 
-      const expectedCashNum =
+      const expectedCashNum = Math.abs(
         (Number.parseFloat(snapshot.openingCash) || 0) +
-        (Number.parseFloat(snapshot.cashIn) || 0) -
-        (Number.parseFloat(snapshot.cashOut) || 0);
+          (Number.parseFloat(snapshot.cashIn) || 0) -
+          (Number.parseFloat(snapshot.cashOut) || 0)
+      );
 
       setActualCash(expectedCashNum.toFixed(2));
       setActualTransfer(snapshot.expectedTransfer);
@@ -217,10 +240,10 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
       { request: req }
     )
       .then((res) => {
-        if (active) setVariances(res);
+        if (active) setVariances(normalizeNonNegativeCashVariances(res));
       })
       .catch(() => {
-        if (active) setVariances(localDecimalFallback(req));
+        if (active) setVariances(normalizeNonNegativeCashVariances(localDecimalFallback(req)));
       });
 
     return () => {
@@ -407,7 +430,7 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
 
             <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/70">
               <span className="text-slate-600 dark:text-slate-300">الكاش المتوقع بالنظام:</span>
-              <span className="font-mono text-base font-bold">
+              <span dir="ltr" className="font-mono text-base font-bold">
                 {variances?.expectedCash ?? "0.00"}
               </span>
             </div>
@@ -418,10 +441,12 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
               </span>
               <input
                 type="number"
+                min="0"
                 step="0.01"
+                dir="ltr"
                 value={actualCash}
                 onChange={(e) => setActualCash(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-base font-bold dark:border-slate-700 dark:bg-slate-950"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-base font-bold dark:border-slate-700 dark:bg-slate-950"
               />
             </label>
           </div>
