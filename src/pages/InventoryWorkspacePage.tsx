@@ -658,18 +658,18 @@ export function InventoryWorkspacePage({
                 لا توجد فواتير شراء مسجلة بعد.
               </div>
             ) : (
-              <table className="w-full text-right text-sm">
+              <table className="w-full min-w-[960px] border-collapse text-right text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <th className="py-2 pr-2">رقم الفاتورة</th>
-                    <th className="py-2">المورد</th>
-                    <th className="py-2">المخزن</th>
-                    <th className="py-2">الأصناف المورّدة</th>
-                    <th className="py-2">الإجمالي</th>
-                    <th className="py-2">المدفوع</th>
-                    <th className="py-2">المتبقي آجل</th>
-                    <th className="py-2">الحالة</th>
-                    <th className="py-2">التاريخ</th>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                    <th className="whitespace-nowrap px-3 py-3">رقم الفاتورة</th>
+                    <th className="whitespace-nowrap px-3 py-3">المورد</th>
+                    <th className="whitespace-nowrap px-3 py-3">المخزن</th>
+                    <th className="px-3 py-3">الأصناف المورّدة</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">الإجمالي</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">المدفوع</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">المتبقي آجل</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">الحالة</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">التاريخ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -691,33 +691,48 @@ export function InventoryWorkspacePage({
 
                     return (
                       <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="py-2.5 pr-2 font-mono font-bold text-slate-900 dark:text-white">
+                        <td
+                          dir="ltr"
+                          className="whitespace-nowrap px-3 py-3 text-right font-mono text-xs font-bold text-slate-900 dark:text-white"
+                        >
                           {inv.invoiceNumber}
                         </td>
-                        <td className="py-2.5 text-slate-700 dark:text-slate-300">
+                        <td className="whitespace-nowrap px-3 py-3 text-slate-700 dark:text-slate-300">
                           {inv.supplierName}
                         </td>
-                        <td className="py-2.5 text-slate-700 dark:text-slate-300">
+                        <td className="whitespace-nowrap px-3 py-3 text-slate-700 dark:text-slate-300">
                           {inv.warehouseName}
                         </td>
-                        <td className="max-w-xs py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                        <td className="min-w-[160px] max-w-xs px-3 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                           {inv.itemsSummary}
                         </td>
-                        <td className="py-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                        <td
+                          dir="ltr"
+                          className="whitespace-nowrap px-3 py-3 text-center font-mono font-bold text-slate-900 dark:text-white"
+                        >
                           {inv.totalAmount}
                         </td>
-                        <td className="py-2.5 font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        <td
+                          dir="ltr"
+                          className="whitespace-nowrap px-3 py-3 text-center font-mono font-semibold text-emerald-700 dark:text-emerald-400"
+                        >
                           {inv.paidAmount}
                         </td>
-                        <td className="py-2.5 font-mono font-semibold text-purple-700 dark:text-purple-400">
+                        <td
+                          dir="ltr"
+                          className="whitespace-nowrap px-3 py-3 text-center font-mono font-semibold text-purple-700 dark:text-purple-400"
+                        >
                           {inv.remainingAmount}
                         </td>
-                        <td className="py-2.5">
-                          <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${statusCls}`}>
+                        <td className="whitespace-nowrap px-3 py-3 text-center">
+                          <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-bold ${statusCls}`}>
                             {statusLabel}
                           </span>
                         </td>
-                        <td className="py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                        <td
+                          dir="ltr"
+                          className="whitespace-nowrap px-3 py-3 text-center font-mono text-xs text-slate-500 dark:text-slate-400"
+                        >
                           {inv.createdAt.slice(0, 19).replace("T", " ")}
                         </td>
                       </tr>
