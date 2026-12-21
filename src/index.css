@@ -10,6 +10,24 @@
 }
 
 @media print {
+  body:has(> .a4-sales-invoice) > #root {
+    display: none !important;
+  }
+  body:has(> .a4-sales-invoice) > .a4-sales-invoice {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+  body:has(> .a4-sales-invoice) > .a4-sales-invoice * {
+    visibility: visible !important;
+  }
   body * {
     visibility: hidden !important;
   }
@@ -36,6 +54,10 @@
     margin: 0 !important;
     box-shadow: none !important;
     z-index: 99999 !important;
+  }
+  body > .a4-sales-invoice {
+    position: static !important;
+    padding: 0 !important;
   }
   .no-print {
     display: none !important;

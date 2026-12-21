@@ -92,6 +92,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     useState<InvoiceReceiptPrintData | null>(null);
 
   const handlePrintCurrentInvoice = () => {
+    // إذا كانت السلة فارغة بعد اعتماد الفاتورة مباشرة، اطبع آخر فاتورة تم حفظها مع أصنافها
+    if (cart.length === 0 && printReceiptData) {
+      setTimeout(() => window.print(), 100);
+      return;
+    }
     const receiptItems = cart.map((item) => ({
       productName: item.product.name,
       quantity: String(item.quantity),
@@ -391,6 +396,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       });
 
       setLastInvoice(result);
+      setPrintReceiptData({
+        invoiceNumber: result.invoiceNumber,
+        dateTime: new Date().toLocaleString("ar-EG"),
+        customerName: selectedCustomer?.name ?? "عميل نقدي عام",
+        items: cart.map((item) => ({
+          productName: item.product.name,
+          quantity: String(item.quantity),
+          unitPrice: item.unitPrice.toFixed(3),
+          lineTotal: (item.quantity * item.unitPrice).toFixed(3),
+        })),
+        subtotal: subtotal.toFixed(3),
+        discountAmount: discountNum.toFixed(3),
+        taxAmount: "0.00",
+        totalAmount: result.totalAmount,
+        cashPaid: resolvedPayments.cash.toFixed(3),
+        bankTransferPaid: resolvedPayments.bank.toFixed(3),
+        bankTransferRef: bankRef.trim() || null,
+        cardPaid: "0.00",
+        cardRef: null,
+        remainingCredit: result.remainingCredit,
+      });
       setCart([]);
       setCashAmount("");
       setBankAmount("");

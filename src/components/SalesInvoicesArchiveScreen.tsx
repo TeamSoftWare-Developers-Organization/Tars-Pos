@@ -18,6 +18,7 @@ import {
   getSalesInvoiceDetails,
   getSalesInvoicesArchive,
 } from "../services/tauriApi";
+import { InvoiceReceiptPrint } from "./print/InvoiceReceiptPrint";
 
 interface SalesInvoicesArchiveScreenProps {
   onNavigateToReturn?: (invoiceId: number) => void;
@@ -363,6 +364,32 @@ export const SalesInvoicesArchiveScreen: React.FC<
             </div>
           </div>
         </div>
+      )}
+
+      {selectedDetails && (
+        <InvoiceReceiptPrint
+          data={{
+            invoiceNumber: selectedDetails.invoiceNumber,
+            dateTime: selectedDetails.createdAt,
+            customerName: selectedDetails.customerName ?? "عميل نقدي عام",
+            items: selectedDetails.items.map((item) => ({
+              productName: item.productName,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              lineTotal: item.lineTotal,
+            })),
+            subtotal: selectedDetails.totalAmount,
+            discountAmount: "0.00",
+            taxAmount: "0.00",
+            totalAmount: selectedDetails.totalAmount,
+            cashPaid: selectedDetails.paidAmount,
+            bankTransferPaid: "0.00",
+            bankTransferRef: null,
+            cardPaid: "0.00",
+            cardRef: null,
+            remainingCredit: selectedDetails.remainingAmount,
+          }}
+        />
       )}
     </div>
   );
