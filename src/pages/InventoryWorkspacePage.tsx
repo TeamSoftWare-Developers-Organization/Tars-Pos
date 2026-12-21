@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Boxes,
   CheckCircle2,
   ClipboardCheck,
@@ -8,6 +9,7 @@ import {
   Plus,
   Trash2,
   Truck,
+  X,
 } from "lucide-react";
 import type {
   InventoryProductRow,
@@ -55,15 +57,34 @@ export function InventoryWorkspacePage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // نموذج إضافة / تعديل صنف
-  const [editingProductId, setEditingProductId] = useState<number | null>(null);
+  // نموذج إضافة صنف
   const [newSku, setNewSku] = useState("");
+  const [newBarcode, setNewBarcode] = useState("");
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<"spare_part" | "oil" | "accessory" | "service">("oil");
   const [newViscosity, setNewViscosity] = useState("");
   const [newOem, setNewOem] = useState("");
   const [newCost, setNewCost] = useState("0.00");
   const [newSell, setNewSell] = useState("0.00");
+  const [newMinStock, setNewMinStock] = useState("5.00");
+  const [newUnitsPerBox, setNewUnitsPerBox] = useState("1");
+  const [newBoxPrice, setNewBoxPrice] = useState("");
+
+  // نافذة تعديل الصنف (Modal) ونافذة تأكيد الحذف
+  const [editModalProduct, setEditModalProduct] = useState<InventoryProductRow | null>(null);
+  const [editSku, setEditSku] = useState("");
+  const [editBarcode, setEditBarcode] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editType, setEditType] = useState<"spare_part" | "oil" | "accessory" | "service">("oil");
+  const [editViscosity, setEditViscosity] = useState("");
+  const [editOem, setEditOem] = useState("");
+  const [editCost, setEditCost] = useState("0.00");
+  const [editSell, setEditSell] = useState("0.00");
+  const [editMinStock, setEditMinStock] = useState("5.00");
+  const [editUnitsPerBox, setEditUnitsPerBox] = useState("1");
+  const [editBoxPrice, setEditBoxPrice] = useState("");
+  const [editStockQty, setEditStockQty] = useState("");
+  const [deleteConfirmProduct, setDeleteConfirmProduct] = useState<InventoryProductRow | null>(null);
 
   // نموذج إضافة مورد
   const [supName, setSupName] = useState("");
@@ -133,40 +154,30 @@ export function InventoryWorkspacePage({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      if (editingProductId !== null) {
-        if (!service.updateProduct) {
-          throw new Error("خدمة تعديل الأصناف غير مفعّلة.");
-        }
-        await service.updateProduct({
-          id: editingProductId,
-          sku: newSku,
-          name: newName,
-          productType: newType,
-          oemNumber: newOem || undefined,
-          viscosityGrade: newViscosity || undefined,
-          costPrice: newCost,
-          sellingPrice: newSell,
-        });
-        setEditingProductId(null);
-        setStatusMsg("تم تعديل الصنف بنجاح.");
-      } else {
-        await service.createProduct({
-          sku: newSku,
-          name: newName,
-          productType: newType,
-          oemNumber: newOem || undefined,
-          viscosityGrade: newViscosity || undefined,
-          costPrice: newCost,
-          sellingPrice: newSell,
-        });
-        setStatusMsg("تمت إضافة الصنف بنجاح.");
-      }
+      await service.createProduct({
+        sku: newSku,
+        barcode: newBarcode || undefined,
+        name: newName,
+        productType: newType,
+        oemNumber: newOem || undefined,
+        viscosityGrade: newViscosity || undefined,
+        costPrice: newCost,
+        sellingPrice: newSell,
+        minStockAlert: newMinStock || "5.00",
+        unitsPerBox: newUnitsPerBox || "1",
+        boxSellingPrice: newBoxPrice || undefined,
+      });
+      setStatusMsg("تمت إضافة الصنف بنجاح.");
       setNewSku("");
+      setNewBarcode("");
       setNewName("");
       setNewOem("");
       setNewViscosity("");
       setNewCost("0.00");
       setNewSell("0.00");
+      setNewMinStock("5.00");
+      setNewUnitsPerBox("1");
+      setNewBoxPrice("");
       await reloadData();
       if (onDataChanged) await onDataChanged();
     } catch (err) {
@@ -177,48 +188,76 @@ export function InventoryWorkspacePage({
   };
 
   const handleStartEditProduct = (p: InventoryProductRow) => {
-    setEditingProductId(p.id);
-    setNewSku(p.sku);
-    setNewName(p.name);
-    setNewType(
+    const mainWhId = warehousesList.find((w) => w.isMain)?.id ?? warehousesList[0]?.id ?? 1;
+    const currentQty = stockMap.get(`${mainWhId}:${p.id}`) ?? "0.000";
+    setEditModalProduct(p);
+    setEditSku(p.sku);
+    setEditBarcode(p.barcode ?? "");
+    setEditName(p.name);
+    setEditType(
       (p.productType as "spare_part" | "oil" | "accessory" | "service") || "oil"
     );
-    setNewOem(p.oemNumber ?? "");
-    setNewViscosity(p.viscosityGrade ?? "");
-    setNewCost(p.costPrice);
-    setNewSell(p.sellingPrice);
+    setEditOem(p.oemNumber ?? "");
+    setEditViscosity(p.viscosityGrade ?? "");
+    setEditCost(p.costPrice);
+    setEditSell(p.sellingPrice);
+    setEditMinStock(p.minStockAlert || "5.00");
+    setEditUnitsPerBox(p.unitsPerBox || "1");
+    setEditBoxPrice(p.boxSellingPrice ?? "");
+    setEditStockQty(currentQty);
     setErrorMsg(null);
     setStatusMsg(null);
   };
 
-  const handleCancelEditProduct = () => {
-    setEditingProductId(null);
-    setNewSku("");
-    setNewName("");
-    setNewOem("");
-    setNewViscosity("");
-    setNewCost("0.00");
-    setNewSell("0.00");
-  };
-
-  const handleDeleteProduct = async (p: InventoryProductRow) => {
-    if (!service?.deleteProduct) {
-      return setErrorMsg("خدمة حذف الأصناف غير مفعّلة.");
-    }
-    if (!window.confirm(`هل أنت متأكد من حذف الصنف "${p.name}" (${p.sku})؟`)) {
-      return;
+  const handleSaveEditModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModalProduct || !service?.updateProduct) {
+      return setErrorMsg("خدمة تعديل الأصناف غير مفعّلة.");
     }
     setBusy(true);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      await service.deleteProduct(p.id);
-      if (editingProductId === p.id) {
-        handleCancelEditProduct();
-      }
+      await service.updateProduct({
+        id: editModalProduct.id,
+        sku: editSku,
+        barcode: editBarcode || undefined,
+        name: editName,
+        productType: editType,
+        oemNumber: editOem || undefined,
+        viscosityGrade: editViscosity || undefined,
+        costPrice: editCost,
+        sellingPrice: editSell,
+        minStockAlert: editMinStock || "5.00",
+        unitsPerBox: editUnitsPerBox || "1",
+        boxSellingPrice: editBoxPrice || undefined,
+        stockQuantity: editStockQty,
+      });
+      setEditModalProduct(null);
       await reloadData();
       if (onDataChanged) await onDataChanged();
-      setStatusMsg(`تم حذف الصنف "${p.name}" بنجاح.`);
+      setStatusMsg(`تم تعديل بيانات الصنف "${editName}" بنجاح.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteProduct = async () => {
+    if (!deleteConfirmProduct || !service?.deleteProduct) {
+      return setErrorMsg("خدمة حذف الأصناف غير مفعّلة.");
+    }
+    const target = deleteConfirmProduct;
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await service.deleteProduct(target.id);
+      setDeleteConfirmProduct(null);
+      await reloadData();
+      if (onDataChanged) await onDataChanged();
+      setStatusMsg(`تم أرشفة وإخفاء الصنف "${target.name}" بنجاح مع بقاء سجلاته في التقارير.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -416,37 +455,46 @@ export function InventoryWorkspacePage({
               onChange={(e) => setNewSell(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            <input
+              placeholder="الباركود (Barcode)"
+              value={newBarcode}
+              onChange={(e) => setNewBarcode(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="الحد الأدنى للتنبيه"
+              value={newMinStock}
+              onChange={(e) => setNewMinStock(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="number"
+              step="1"
+              min="1"
+              placeholder="عدد القطع بالصندوق"
+              value={newUnitsPerBox}
+              onChange={(e) => setNewUnitsPerBox(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="سعر بيع الصندوق (اختياري)"
+              value={newBoxPrice}
+              onChange={(e) => setNewBoxPrice(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
             <div className="flex gap-2 md:col-span-2">
               <button
                 type="submit"
                 disabled={busy}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold text-white ${
-                  editingProductId !== null
-                    ? "bg-emerald-600 hover:bg-emerald-700"
-                    : "bg-amber-600 hover:bg-amber-700"
-                }`}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700"
               >
-                {editingProductId !== null ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>حفظ التعديل</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-4 w-4" />
-                    <span>إضافة صنف جديد</span>
-                  </>
-                )}
+                <Plus className="h-4 w-4" />
+                <span>إضافة صنف جديد</span>
               </button>
-              {editingProductId !== null && (
-                <button
-                  type="button"
-                  onClick={handleCancelEditProduct}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
-                >
-                  إلغاء
-                </button>
-              )}
             </div>
           </form>
 
@@ -494,7 +542,7 @@ export function InventoryWorkspacePage({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => handleDeleteProduct(p)}
+                            onClick={() => setDeleteConfirmProduct(p)}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -782,6 +830,207 @@ export function InventoryWorkspacePage({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة تعديل بيانات الصنف (Edit Modal) */}
+      {editModalProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveEditModal}
+            className="w-full max-w-2xl space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                تعديل بيانات الصنف: {editModalProduct.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditModalProduct(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">رمز الصنف (SKU) *</span>
+                <input
+                  required
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">الباركود (Barcode)</span>
+                <input
+                  value={editBarcode}
+                  onChange={(e) => setEditBarcode(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold sm:col-span-2">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">اسم الصنف *</span>
+                <input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">النوع</span>
+                <select
+                  value={editType}
+                  onChange={(e) =>
+                    setEditType(
+                      e.target.value as "spare_part" | "oil" | "accessory" | "service"
+                    )
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="oil">زيت محرك / سوائل</option>
+                  <option value="spare_part">فلتر (زيت / هواء / وقود / مكيف)</option>
+                  <option value="accessory">إضافات ومواد صيانة</option>
+                  <option value="service">خدمة تغيير زيت / مصنعية</option>
+                </select>
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">
+                  {editType === "oil" ? "درجة اللزوجة" : "رقم القطعة OEM"}
+                </span>
+                <input
+                  value={editType === "oil" ? editViscosity : editOem}
+                  onChange={(e) =>
+                    editType === "oil"
+                      ? setEditViscosity(e.target.value)
+                      : setEditOem(e.target.value)
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">سعر الشراء / التكلفة</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={editCost}
+                  onChange={(e) => setEditCost(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">سعر البيع</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={editSell}
+                  onChange={(e) => setEditSell(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">الكمية بالمخزن الرئيسي</span>
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={editStockQty}
+                  onChange={(e) => setEditStockQty(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">الحد الأدنى للتنبيه</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editMinStock}
+                  onChange={(e) => setEditMinStock(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">عدد القطع في الصندوق</span>
+                <input
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={editUnitsPerBox}
+                  onChange={(e) => setEditUnitsPerBox(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="block text-xs font-bold">
+                <span className="mb-1 block text-slate-600 dark:text-slate-300">سعر بيع الصندوق (اختياري)</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editBoxPrice}
+                  onChange={(e) => setEditBoxPrice(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setEditModalProduct(null)}
+                className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{busy ? "جاري الحفظ..." : "حفظ التعديلات"}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* نافذة تأكيد الأرشفة / الحذف الآمن */}
+      {deleteConfirmProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-6 shadow-2xl dark:border-rose-900 dark:bg-slate-900">
+            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="h-7 w-7 shrink-0" />
+              <h3 className="text-lg font-extrabold">
+                تأكيد حذف الصنف: {deleteConfirmProduct.name}
+              </h3>
+            </div>
+            <p className="rounded-xl bg-rose-50 p-3.5 text-sm font-semibold leading-relaxed text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+              سيتم إخفاء الصنف من المخزون ونقطة البيع، مع بقاء سجلاته كاملة في التقارير والفواتير السابقة.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmProduct(null)}
+                className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmDeleteProduct}
+                className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-bold text-white shadow hover:bg-rose-700 disabled:opacity-50"
+              >
+                {busy ? "جاري الحذف..." : "تأكيد الإخفاء والأرشفة"}
+              </button>
             </div>
           </div>
         </div>

@@ -17,6 +17,7 @@ import {
 export interface InventoryProductRow {
   id: number;
   sku: string;
+  barcode?: string | null;
   oemNumber: string | null;
   name: string;
   productType: string;
@@ -24,6 +25,8 @@ export interface InventoryProductRow {
   unit: string;
   costPrice: string;
   sellingPrice: string;
+  unitsPerBox?: string;
+  boxSellingPrice?: string | null;
   minStockAlert: string;
 }
 
@@ -62,6 +65,7 @@ export interface InventoryWorkspaceService {
   }) => Promise<InventorySupplierRow>;
   createProduct: (input: {
     sku: string;
+    barcode?: string;
     name: string;
     productType: "spare_part" | "oil" | "accessory" | "service";
     oemNumber?: string;
@@ -69,11 +73,14 @@ export interface InventoryWorkspaceService {
     unit?: string;
     costPrice: string;
     sellingPrice: string;
+    unitsPerBox?: string;
+    boxSellingPrice?: string;
     minStockAlert?: string;
   }) => Promise<InventoryProductRow>;
   updateProduct?: (input: {
     id: number;
     sku: string;
+    barcode?: string;
     name: string;
     productType: "spare_part" | "oil" | "accessory" | "service";
     oemNumber?: string;
@@ -81,7 +88,10 @@ export interface InventoryWorkspaceService {
     unit?: string;
     costPrice: string;
     sellingPrice: string;
+    unitsPerBox?: string;
+    boxSellingPrice?: string;
     minStockAlert?: string;
+    stockQuantity?: string;
   }) => Promise<InventoryProductRow>;
   deleteProduct?: (productId: number) => Promise<boolean>;
   createPurchaseInvoice: (input: CreatePurchaseInvoiceInput) => Promise<unknown>;
@@ -100,6 +110,7 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
         .select({
           id: products.id,
           sku: products.sku,
+          barcode: products.barcode,
           oemNumber: products.oemNumber,
           name: products.name,
           productType: products.productType,
@@ -107,6 +118,8 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
           unit: products.unit,
           costPrice: products.costPrice,
           sellingPrice: products.sellingPrice,
+          unitsPerBox: products.unitsPerBox,
+          boxSellingPrice: products.boxSellingPrice,
           minStockAlert: products.minStockAlert,
         })
         .from(products)
@@ -172,6 +185,7 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
       .insert(products)
       .values({
         sku: input.sku.trim(),
+        barcode: input.barcode?.trim() || null,
         name: input.name.trim(),
         productType: input.productType,
         oemNumber: input.oemNumber?.trim() || null,
@@ -179,11 +193,14 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
         unit: input.unit?.trim() || "piece",
         costPrice: input.costPrice,
         sellingPrice: input.sellingPrice,
+        unitsPerBox: input.unitsPerBox?.trim() || "1.000",
+        boxSellingPrice: input.boxSellingPrice?.trim() || null,
         minStockAlert: input.minStockAlert || "5.00",
       })
       .returning({
         id: products.id,
         sku: products.sku,
+        barcode: products.barcode,
         oemNumber: products.oemNumber,
         name: products.name,
         productType: products.productType,
@@ -191,6 +208,8 @@ export const drizzleInventoryService: InventoryWorkspaceService = {
         unit: products.unit,
         costPrice: products.costPrice,
         sellingPrice: products.sellingPrice,
+        unitsPerBox: products.unitsPerBox,
+        boxSellingPrice: products.boxSellingPrice,
         minStockAlert: products.minStockAlert,
       });
     return created;

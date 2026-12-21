@@ -898,7 +898,9 @@ pub async fn get_sales_invoice_details_db(
 
     let item_rows = client
         .query(
-            "SELECT sii.product_id, p.name, sii.quantity::text, sii.unit_price::text, sii.line_total::text
+            "SELECT sii.product_id,
+                    CASE WHEN p.is_active THEN p.name ELSE p.name || ' (مؤرشف)' END,
+                    sii.quantity::text, sii.unit_price::text, sii.line_total::text
              FROM sales_invoice_items sii
              JOIN products p ON p.id = sii.product_id
              WHERE sii.invoice_id = $1",
@@ -968,7 +970,9 @@ pub async fn get_operations_logs_db() -> Result<OperationsLogsDto, String> {
 
     let dmg_rows = client
         .query(
-            "SELECT di.id, di.record_number, di.product_id, p.name, di.quantity::text, di.unit_cost::text, di.total_loss::text, di.reason, di.damaged_at::text
+            "SELECT di.id, di.record_number, di.product_id,
+                    CASE WHEN p.is_active THEN p.name ELSE p.name || ' (مؤرشف)' END,
+                    di.quantity::text, di.unit_cost::text, di.total_loss::text, di.reason, di.damaged_at::text
              FROM damaged_inventory di
              JOIN products p ON p.id = di.product_id
              ORDER BY di.id DESC LIMIT 30",

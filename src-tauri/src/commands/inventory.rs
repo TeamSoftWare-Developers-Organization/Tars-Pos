@@ -8,6 +8,7 @@ use std::str::FromStr;
 pub struct InventoryProductDto {
     pub id: i32,
     pub sku: String,
+    pub barcode: Option<String>,
     pub oem_number: Option<String>,
     pub name: String,
     pub product_type: String,
@@ -15,6 +16,8 @@ pub struct InventoryProductDto {
     pub unit: String,
     pub cost_price: String,
     pub selling_price: String,
+    pub units_per_box: String,
+    pub box_selling_price: Option<String>,
     pub min_stock_alert: String,
 }
 
@@ -58,6 +61,7 @@ pub struct InventoryWorkspaceDataDto {
 #[serde(rename_all = "camelCase")]
 pub struct CreateProductInput {
     pub sku: String,
+    pub barcode: Option<String>,
     pub name: String,
     pub product_type: String,
     pub oem_number: Option<String>,
@@ -65,6 +69,8 @@ pub struct CreateProductInput {
     pub unit: Option<String>,
     pub cost_price: String,
     pub selling_price: String,
+    pub units_per_box: Option<String>,
+    pub box_selling_price: Option<String>,
     pub min_stock_alert: Option<String>,
 }
 
@@ -73,6 +79,7 @@ pub struct CreateProductInput {
 pub struct UpdateProductInput {
     pub id: i32,
     pub sku: String,
+    pub barcode: Option<String>,
     pub name: String,
     pub product_type: String,
     pub oem_number: Option<String>,
@@ -80,7 +87,10 @@ pub struct UpdateProductInput {
     pub unit: Option<String>,
     pub cost_price: String,
     pub selling_price: String,
+    pub units_per_box: Option<String>,
+    pub box_selling_price: Option<String>,
     pub min_stock_alert: Option<String>,
+    pub stock_quantity: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -143,8 +153,8 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
 
     let prod_rows = client
         .query(
-            "SELECT id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
-                    cost_price::text, selling_price::text, min_stock_alert::text \
+            "SELECT id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
+                    cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text \
              FROM products \
              WHERE is_active = true \
              ORDER BY id DESC",
@@ -158,14 +168,17 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
         .map(|r| InventoryProductDto {
             id: r.get(0),
             sku: r.get(1),
-            oem_number: r.get(2),
-            name: r.get(3),
-            product_type: r.get(4),
-            viscosity_grade: r.get(5),
-            unit: r.get(6),
-            cost_price: r.get(7),
-            selling_price: r.get(8),
-            min_stock_alert: r.get(9),
+            barcode: r.get(2),
+            oem_number: r.get(3),
+            name: r.get(4),
+            product_type: r.get(5),
+            viscosity_grade: r.get(6),
+            unit: r.get(7),
+            cost_price: r.get(8),
+            selling_price: r.get(9),
+            units_per_box: r.get(10),
+            box_selling_price: r.get(11),
+            min_stock_alert: r.get(12),
         })
         .collect();
 
@@ -278,6 +291,25 @@ pub async fn inventory_create_product_db(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let barcode_opt = input
+        .barcode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let units_per_box_dec = input
+        .units_per_box
+        .as_deref()
+        .map(parse_decimal_or_zero)
+        .filter(|d| *d > Decimal::ZERO)
+        .unwrap_or_else(|| Decimal::from(1))
+        .round_dp(3);
+    let box_price_opt = input
+        .box_selling_price
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_decimal_or_zero(s).round_dp(2));
+
     let mut client = connect_db().await?;
     let tx = client
         .transaction()
@@ -287,12 +319,13 @@ pub async fn inventory_create_product_db(
     let row = tx
         .query_one(
             "INSERT INTO products \
-                (sku, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, min_stock_alert, is_active) \
-             VALUES ($1, $2, $3::text::product_type, $4, $5, $6, $7, $8, $9, true) \
-             RETURNING id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
-                       cost_price::text, selling_price::text, min_stock_alert::text",
+                (sku, barcode, name, product_type, oem_number, viscosity_grade, unit, cost_price, selling_price, units_per_box, box_selling_price, min_stock_alert, is_active) \
+             VALUES ($1, $2, $3, $4::text::product_type, $5, $6, $7, $8, $9, $10, $11, $12, true) \
+             RETURNING id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
+                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text",
             &[
                 &sku,
+                &barcode_opt,
                 &name,
                 &ptype,
                 &oem_opt,
@@ -300,6 +333,8 @@ pub async fn inventory_create_product_db(
                 &unit,
                 &cost_dec,
                 &sell_dec,
+                &units_per_box_dec,
+                &box_price_opt,
                 &min_alert_dec,
             ],
         )
@@ -325,14 +360,17 @@ pub async fn inventory_create_product_db(
     Ok(InventoryProductDto {
         id: product_id,
         sku: row.get(1),
-        oem_number: row.get(2),
-        name: row.get(3),
-        product_type: row.get(4),
-        viscosity_grade: row.get(5),
-        unit: row.get(6),
-        cost_price: row.get(7),
-        selling_price: row.get(8),
-        min_stock_alert: row.get(9),
+        barcode: row.get(2),
+        oem_number: row.get(3),
+        name: row.get(4),
+        product_type: row.get(5),
+        viscosity_grade: row.get(6),
+        unit: row.get(7),
+        cost_price: row.get(8),
+        selling_price: row.get(9),
+        units_per_box: row.get(10),
+        box_selling_price: row.get(11),
+        min_stock_alert: row.get(12),
     })
 }
 
@@ -653,18 +691,43 @@ pub async fn inventory_update_product_db(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let client = connect_db().await?;
-    let row = client
+    let barcode_opt = input
+        .barcode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let units_per_box_dec = input
+        .units_per_box
+        .as_deref()
+        .map(parse_decimal_or_zero)
+        .filter(|d| *d > Decimal::ZERO)
+        .unwrap_or_else(|| Decimal::from(1))
+        .round_dp(3);
+    let box_price_opt = input
+        .box_selling_price
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_decimal_or_zero(s).round_dp(2));
+
+    let mut client = connect_db().await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة تعديل الصنف: {}", e))?;
+
+    let row = tx
         .query_one(
             "UPDATE products \
-             SET sku = $1, name = $2, product_type = $3::text::product_type, oem_number = $4, \
-                 viscosity_grade = $5, unit = $6, cost_price = $7, selling_price = $8, \
-                 min_stock_alert = $9, updated_at = NOW() \
-             WHERE id = $10 \
-             RETURNING id, sku, oem_number, name, product_type::text, viscosity_grade, unit, \
-                       cost_price::text, selling_price::text, min_stock_alert::text",
+             SET sku = $1, barcode = $2, name = $3, product_type = $4::text::product_type, oem_number = $5, \
+                 viscosity_grade = $6, unit = $7, cost_price = $8, selling_price = $9, \
+                 units_per_box = $10, box_selling_price = $11, min_stock_alert = $12, updated_at = NOW() \
+             WHERE id = $13 \
+             RETURNING id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
+                       cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text",
             &[
                 &sku,
+                &barcode_opt,
                 &name,
                 &ptype,
                 &oem_opt,
@@ -672,6 +735,8 @@ pub async fn inventory_update_product_db(
                 &unit,
                 &cost_dec,
                 &sell_dec,
+                &units_per_box_dec,
+                &box_price_opt,
                 &min_alert_dec,
                 &input.id,
             ],
@@ -679,17 +744,36 @@ pub async fn inventory_update_product_db(
         .await
         .map_err(|e| format!("فشل تعديل الصنف: {}", e))?;
 
+    if let Some(qty_str) = input.stock_quantity.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let qty_dec = parse_decimal_or_zero(qty_str).max(Decimal::ZERO).round_dp(3);
+        let _ = tx
+            .execute(
+                "INSERT INTO warehouse_stock (warehouse_id, product_id, quantity, updated_at) \
+                 SELECT id, $1, $2, NOW() FROM warehouses WHERE is_active = true ORDER BY is_main DESC, id ASC LIMIT 1 \
+                 ON CONFLICT (warehouse_id, product_id) DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW()",
+                &[&input.id, &qty_dec],
+            )
+            .await;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("تعذر تثبيت تعديل الصنف: {}", e))?;
+
     Ok(InventoryProductDto {
         id: row.get(0),
         sku: row.get(1),
-        oem_number: row.get(2),
-        name: row.get(3),
-        product_type: row.get(4),
-        viscosity_grade: row.get(5),
-        unit: row.get(6),
-        cost_price: row.get(7),
-        selling_price: row.get(8),
-        min_stock_alert: row.get(9),
+        barcode: row.get(2),
+        oem_number: row.get(3),
+        name: row.get(4),
+        product_type: row.get(5),
+        viscosity_grade: row.get(6),
+        unit: row.get(7),
+        cost_price: row.get(8),
+        selling_price: row.get(9),
+        units_per_box: row.get(10),
+        box_selling_price: row.get(11),
+        min_stock_alert: row.get(12),
     })
 }
 
