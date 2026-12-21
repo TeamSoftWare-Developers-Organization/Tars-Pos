@@ -19,6 +19,66 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# فرض ترميز UTF-8 على stdout/stderr داخل النسخة التنفيذية على Windows لمنع أخطاء cp1252 مع العربية
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def resolve_psql_bin() -> str:
+    """البحث عن ملف psql المدمج داخل حزمة Tars POS قبل الرجوع إلى PATH النظام."""
+    exe_name = "psql.exe" if os.name == "nt" else "psql"
+
+    explicit = os.environ.get("TARS_PSQL_PATH", "").strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+
+    pg_bin_dir = os.environ.get("PG_BIN_DIR", "").strip()
+    if pg_bin_dir:
+        candidate = Path(pg_bin_dir) / exe_name
+        if candidate.is_file():
+            return str(candidate)
+
+    # البحث النسبي انطلاقاً من موقع الملف التنفيذي (PyInstaller) أو السكربت
+    search_bases: list[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        search_bases.extend([exe_dir, exe_dir.parent, exe_dir.parent.parent, exe_dir.parent.parent.parent])
+    script_dir = Path(__file__).resolve().parent
+    search_bases.extend([script_dir, script_dir.parent, Path.cwd()])
+
+    for base in search_bases:
+        for rel in (
+            Path("pg-runtime/pgsql/bin") / exe_name,
+            Path("_up_/pg-runtime/pgsql/bin") / exe_name,
+            Path("pgsql/bin") / exe_name,
+        ):
+            candidate = base / rel
+            if candidate.is_file():
+                return str(candidate)
+
+    return exe_name
+
+
+def _subprocess_kwargs() -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "check": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    return kwargs
+
 
 def load_dotenv_file(dotenv_path: Path) -> None:
     if not dotenv_path.exists():
@@ -36,8 +96,8 @@ def load_dotenv_file(dotenv_path: Path) -> None:
 def run_psql_json_query(database_url: str, sql: str) -> list[dict[str, Any]]:
     """تنفيذ استعلام SQL وإرجاع النتائج كقائمة JSON باستخدام عميل psql المحلي."""
     wrapped_sql = f"SELECT COALESCE(json_agg(t), '[]'::json) FROM ({sql}) t;"
-    cmd = ["psql", database_url, "-X", "-q", "-t", "-A", "-c", wrapped_sql]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    cmd = [resolve_psql_bin(), database_url, "-X", "-q", "-t", "-A", "-c", wrapped_sql]
+    proc = subprocess.run(cmd, **_subprocess_kwargs())
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "فشل تنفيذ استعلام psql")
     out = proc.stdout.strip()
@@ -80,10 +140,8 @@ def upsert_prediction_via_psql(
         "COMMIT;"
     )
     proc = subprocess.run(
-        ["psql", database_url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
-        capture_output=True,
-        text=True,
-        check=False,
+        [resolve_psql_bin(), database_url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        **_subprocess_kwargs(),
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "فشل حفظ التوصية في ai_insights_predictions")
