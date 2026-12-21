@@ -17,7 +17,8 @@ fn new_hidden_command(program: &str) -> Command {
     cmd
 }
 
-// استبدل هذا النص بالمفتاح العام الناتج من أداة التوليد الخاصة بك (32 بايت Base64)
+// المفاتيح العامة المعتمدة للتحقق من التراخيص (المفتاح الرئيسي + مفتاح متوافق مع إصدارات أيوب)
+const PRIMARY_PUBLIC_KEY_B64: &str = "pP5p2cZ0b8qQN23dSxIfXAkvpNnjtUOI0u/i/Bp6sn0=";
 const EMBEDDED_PUBLIC_KEY_B64: &str = "o/50m5daKtnZwU5Qta4/h7xJb7qsdNdahfzB/isfTxA=";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -273,7 +274,15 @@ pub fn verify_license_content_with_public_key(
 }
 
 pub fn verify_license_content(raw_json: &str) -> LicenseCheckStatus {
-    verify_license_content_with_public_key(raw_json, EMBEDDED_PUBLIC_KEY_B64)
+    let primary = verify_license_content_with_public_key(raw_json, PRIMARY_PUBLIC_KEY_B64);
+    if primary.is_valid {
+        return primary;
+    }
+    let secondary = verify_license_content_with_public_key(raw_json, EMBEDDED_PUBLIC_KEY_B64);
+    if secondary.is_valid {
+        return secondary;
+    }
+    primary
 }
 
 /// تتحقق من صلاحية الترخيص المرتبط ببصمة الجهاز قبل تنفيذ الأوامر الحساسة
