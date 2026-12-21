@@ -9,7 +9,8 @@
 
 @media print {
   @page {
-    margin: 6mm;
+    size: A4 portrait;
+    margin: 10mm;
   }
 
   body {
@@ -59,7 +60,18 @@
     color: #000000;
   }
 
-  /* مقاس تقرير إغلاق اليومية وكشف الحساب A4 */
+  /* مقاس فاتورة البيع وتقرير إغلاق اليومية وكشف الحساب A4 */
+  .a4-sales-invoice {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.65;
+    direction: rtl;
+    color: #000000;
+    box-sizing: border-box;
+  }
+
   .a4-closing-report,
   .report-a4 {
     width: 100%;
