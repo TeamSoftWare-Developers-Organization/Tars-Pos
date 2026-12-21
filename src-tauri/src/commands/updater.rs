@@ -242,9 +242,35 @@ fn run_git_command(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+pub fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let (core, is_stable) = match trimmed.split_once('-') {
+        Some((c, _pre)) => (c, false),
+        None => (trimmed, true),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch, is_stable))
+}
+
+pub fn pick_highest_semver_tag<'a, I>(tags: I) -> Option<String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    tags.into_iter()
+        .filter_map(|t| {
+            let trimmed = t.trim();
+            parse_semver_key(trimmed).map(|key| (key, trimmed.to_string()))
+        })
+        .max_by(|(a_key, _), (b_key, _)| a_key.cmp(b_key))
+        .map(|(_, tag)| tag)
+}
+
 pub async fn check_git_updates_impl() -> Result<GitUpdateSummary, String> {
-    // سحب بيانات المستودع البعيد فقط دون دمج (بدون git pull)
-    let _ = run_git_command(&["fetch", "origin"]);
+    // سحب بيانات المستودع والوسوم البعيدة دون دمج (بدون git pull) لتفادي الكاش القديم للوسوم
+    let _ = run_git_command(&["fetch", "origin", "--tags", "--force"]);
 
     let log_output = run_git_command(&["log", "--pretty=format:%h|%s|%ci", "HEAD..origin/main"])
         .unwrap_or_default();
@@ -263,9 +289,8 @@ pub async fn check_git_updates_impl() -> Result<GitUpdateSummary, String> {
         });
     }
 
-    let latest_ref = run_git_command(&["describe", "--tags", "--abbrev=0", "origin/main"])
-        .ok()
-        .filter(|s| !s.is_empty())
+    let tags_output = run_git_command(&["tag", "-l"]).unwrap_or_default();
+    let latest_ref = pick_highest_semver_tag(tags_output.lines())
         .or_else(|| commits.first().map(|c| c.hash.clone()));
 
     let pending_count = commits.len();
@@ -295,4 +320,18 @@ pub async fn check_git_updates_impl() -> Result<GitUpdateSummary, String> {
         summary,
         commits,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_picks_numeric_highest_over_lexicographical() {
+        let tags = vec!["v1.0.9", "v1.0.23", "v1.0.24", "v1.0.25-rc.1", "v1.0.25"];
+        assert_eq!(
+            pick_highest_semver_tag(tags),
+            Some("v1.0.25".to_string())
+        );
+    }
 }

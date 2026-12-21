@@ -46,6 +46,7 @@ interface PosScreenProps {
   products: PosProductDto[];
   customers: CustomerDebtDto[];
   defaultWarehouseId: number;
+  nextInvoiceNumber?: string;
   onRefreshData: () => Promise<void>;
   onNavigateToDailyClosing?: () => void;
 }
@@ -68,6 +69,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   products,
   customers,
   defaultWarehouseId,
+  nextInvoiceNumber = "INV-0001",
   onRefreshData,
   onNavigateToDailyClosing,
 }) => {
@@ -577,7 +579,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {paginatedProducts.map((product) => {
               const qtyNum = Number(product.stockQuantity);
               const minNum = Number(product.minStockAlert);
@@ -589,41 +591,41 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   key={product.id}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
                 >
                   <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                         {product.sku}
                       </span>
                       {isOut ? (
-                        <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
-                          نفذت الكمية
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          نفذت
                         </span>
                       ) : isLow ? (
-                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           منخفض ({product.stockQuantity})
                         </span>
                       ) : (
-                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          المتاح: {product.stockQuantity} {formatUnitLabel(product.unit)}
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          {product.stockQuantity} {formatUnitLabel(product.unit)}
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
+                    <h3 className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-slate-900 dark:text-white">
                       {product.name}
                     </h3>
                     {Number(product.unitsPerBox) > 1 && (
-                      <p className="mt-1 text-[11px] font-semibold text-sky-700 dark:text-sky-400">
-                        الصندوق = {product.unitsPerBox} {formatUnitLabel(product.unit)}
+                      <p className="mt-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                        صندوق = {product.unitsPerBox} {formatUnitLabel(product.unit)}
                       </p>
                     )}
                   </div>
-                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <span className="text-lg font-extrabold text-amber-600 dark:text-amber-400">
+                  <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                    <span className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
                       {product.sellingPrice} د.ل
                     </span>
-                    <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
                       + إضافة
                     </span>
                   </div>
@@ -663,21 +665,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         {/* Cart & Multi-Payment Panel */}
         <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:col-span-5">
           <div className="space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
                 <ShoppingCart className="h-5 w-5 text-amber-600" />
                 <span>فاتورة البيع الحالية</span>
               </div>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCart([])}
-                  className="flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  <span>تفريغ</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={lastInvoice?.invoiceNumber ?? nextInvoiceNumber}
+                  aria-label="رقم الفاتورة التلقائي"
+                  className="w-28 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-center font-mono text-xs font-extrabold text-slate-700 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                />
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCart([])}
+                    className="flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>تفريغ</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Cart Items */}

@@ -204,6 +204,7 @@ export interface PosBootstrapData {
   products: PosProductDto[];
   customers: CustomerDebtDto[];
   defaultWarehouseId: number;
+  nextInvoiceNumber?: string;
 }
 
 export interface DailyClosingVariancesRequest {

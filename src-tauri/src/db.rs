@@ -221,6 +221,13 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
             "created_at" timestamptz DEFAULT now() NOT NULL
         );
 
+        CREATE SEQUENCE IF NOT EXISTS "sales_invoice_seq" START WITH 1 INCREMENT BY 1;
+        SELECT setval(
+            'sales_invoice_seq',
+            GREATEST((SELECT COALESCE(MAX("id"), 0) FROM "sales_invoices"), 1),
+            (SELECT COUNT(*) > 0 FROM "sales_invoices")
+        );
+
         UPDATE "daily_closings"
         SET "business_date" = to_char("opened_at", 'YYYY-MM-DD')
         WHERE "business_date" IS NULL;

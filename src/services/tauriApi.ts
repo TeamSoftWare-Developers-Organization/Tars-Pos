@@ -165,6 +165,7 @@ export async function getPosBootstrapData(): Promise<PosBootstrapData> {
     products: [...mockProducts],
     customers: mockCustomers.map((c) => ({ ...c })),
     defaultWarehouseId: 1,
+    nextInvoiceNumber: "INV-0001",
   };
 }
 

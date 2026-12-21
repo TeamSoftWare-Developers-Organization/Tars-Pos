@@ -24,6 +24,7 @@ import {
   Truck,
   Users,
   Wifi,
+  X,
 } from "lucide-react";
 import type {
   BackupResult,
@@ -133,6 +134,14 @@ export function AppShell({
   const [closingHistory, setClosingHistory] = useState<DailyClosingSummary[]>([]);
   const [selectedPrintShift, setSelectedPrintShift] =
     useState<DailyClosingSummary | null>(null);
+
+  useEffect(() => {
+    if (!backupNotice) return;
+    const timer = window.setTimeout(() => {
+      setBackupNotice(null);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [backupNotice]);
 
   useEffect(() => {
     if (activeSection === "pos") {
@@ -327,9 +336,19 @@ export function AppShell({
 
         <main className="flex-1 overflow-y-auto p-6">
           {backupNotice && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>{backupNotice}</span>
+            <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{backupNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackupNotice(null)}
+                aria-label="إغلاق التنبيه"
+                className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -349,6 +368,7 @@ export function AppShell({
               products={data.products}
               customers={data.customers}
               defaultWarehouseId={data.defaultWarehouseId}
+              nextInvoiceNumber={data.nextInvoiceNumber}
               onRefreshData={onRefreshData}
               onNavigateToDailyClosing={() => setActiveSection("daily_closing")}
             />

@@ -175,6 +175,7 @@ pub struct PosBootstrapData {
     pub products: Vec<PosProductDto>,
     pub customers: Vec<CustomerDebtDto>,
     pub default_warehouse_id: i32,
+    pub next_invoice_number: String,
 }
 
 // ==========================================
@@ -502,9 +503,14 @@ pub async fn create_sales_invoice_db(
         .map_err(|e| format!("فشل تحديث مديونية العميل: {}", e))?;
     }
 
-    // 5. إنشاء سجل الفاتورة
+    // 5. إنشاء سجل الفاتورة برقم تسلسلي تلقائي آمن
     let now_ts = Utc::now().format("%Y%m%d%H%M%S%3f").to_string();
-    let invoice_number = format!("INV-{}", now_ts);
+    let seq_row = tx
+        .query_one("SELECT nextval('sales_invoice_seq')::bigint", &[])
+        .await
+        .map_err(|e| format!("فشل توليد رقم الفاتورة التسلسلي: {}", e))?;
+    let seq_num: i64 = seq_row.get(0);
+    let invoice_number = format!("INV-{:04}", seq_num);
 
     let inv_row = tx
         .query_one(
@@ -1208,10 +1214,28 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
 
     let customers = get_customers_with_debts_db(false).await?;
 
+    let seq_preview_row = client
+        .query_opt(
+            "SELECT last_value::bigint, is_called FROM sales_invoice_seq",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب تسلسل رقم الفاتورة: {}", e))?;
+    let next_seq_num: i64 = match seq_preview_row {
+        Some(r) => {
+            let last_val: i64 = r.get(0);
+            let is_called: bool = r.get(1);
+            if is_called { last_val + 1 } else { last_val.max(1) }
+        }
+        None => 1,
+    };
+    let next_invoice_number = format!("INV-{:04}", next_seq_num);
+
     Ok(PosBootstrapData {
         open_shift,
         products,
         customers,
         default_warehouse_id,
+        next_invoice_number,
     })
 }

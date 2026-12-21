@@ -364,7 +364,7 @@ export function InventoryWorkspacePage({
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         {(
           [
-            ["products", "قطع الغيار والزيوت", Boxes],
+            ["products", "الأصناف", Boxes],
             ["purchases", "فواتير المشتريات", FilePlus2],
             ["suppliers", "الموردون", Truck],
             ["periodic", "الجرد الدوري والفروقات", ClipboardCheck],
