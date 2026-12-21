@@ -50,11 +50,27 @@ pub struct InventoryStockDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InventoryPurchaseInvoiceDto {
+    pub id: i32,
+    pub invoice_number: String,
+    pub supplier_name: String,
+    pub warehouse_name: String,
+    pub items_summary: String,
+    pub total_amount: String,
+    pub paid_amount: String,
+    pub remaining_amount: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InventoryWorkspaceDataDto {
     pub products: Vec<InventoryProductDto>,
     pub suppliers: Vec<InventorySupplierDto>,
     pub warehouses: Vec<InventoryWarehouseDto>,
     pub stocks: Vec<InventoryStockDto>,
+    pub purchase_invoices: Vec<InventoryPurchaseInvoiceDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -242,11 +258,56 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
         })
         .collect();
 
+    let purchase_rows = client
+        .query(
+            "SELECT pi.id,
+                    pi.invoice_number,
+                    COALESCE(s.name, 'مورد عام') AS supplier_name,
+                    COALESCE(w.name, 'المخزن الرئيسي') AS warehouse_name,
+                    COALESCE(
+                        (SELECT STRING_AGG(p.name || ' × ' || pii.quantity::text, '، ')
+                         FROM purchase_invoice_items pii
+                         JOIN products p ON p.id = pii.product_id
+                         WHERE pii.purchase_invoice_id = pi.id),
+                        '—'
+                    ) AS items_summary,
+                    pi.total_amount::text,
+                    pi.paid_amount::text,
+                    pi.remaining_amount::text,
+                    pi.status::text,
+                    pi.created_at::text
+             FROM purchase_invoices pi
+             LEFT JOIN suppliers s ON s.id = pi.supplier_id
+             LEFT JOIN warehouses w ON w.id = pi.warehouse_id
+             ORDER BY pi.id DESC
+             LIMIT 100",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب فواتير المشتريات: {}", e))?;
+
+    let purchase_invoices = purchase_rows
+        .into_iter()
+        .map(|r| InventoryPurchaseInvoiceDto {
+            id: r.get(0),
+            invoice_number: r.get(1),
+            supplier_name: r.get(2),
+            warehouse_name: r.get(3),
+            items_summary: r.get(4),
+            total_amount: r.get(5),
+            paid_amount: r.get(6),
+            remaining_amount: r.get(7),
+            status: r.get(8),
+            created_at: r.get(9),
+        })
+        .collect();
+
     Ok(InventoryWorkspaceDataDto {
         products,
         suppliers,
         warehouses,
         stocks,
+        purchase_invoices,
     })
 }
 

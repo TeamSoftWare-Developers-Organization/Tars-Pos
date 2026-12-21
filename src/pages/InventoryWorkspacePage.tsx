@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type {
   InventoryProductRow,
+  InventoryPurchaseInvoiceRow,
   InventoryStockRow,
   InventorySupplierRow,
   InventoryWarehouseRow,
@@ -103,6 +104,9 @@ export function InventoryWorkspacePage({
   const [purchaseQty, setPurchaseQty] = useState("1");
   const [purchaseUnitCost, setPurchaseUnitCost] = useState("0.00");
   const [purchasePaid, setPurchasePaid] = useState("0.00");
+  const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<
+    InventoryPurchaseInvoiceRow[]
+  >([]);
 
   // نموذج الجرد الدوري
   const [countWarehouseId, setCountWarehouseId] = useState<number>(
@@ -125,6 +129,7 @@ export function InventoryWorkspacePage({
     setSuppliersList(data.suppliers);
     setWarehousesList(data.warehouses);
     setStocksList(data.stocks);
+    setPurchaseInvoicesList(data.purchaseInvoices ?? []);
     if (data.warehouses.length > 0) {
       setPurchaseWarehouseId((prev) =>
         data.warehouses.some((w) => w.id === prev) ? prev : data.warehouses[0].id
@@ -561,84 +566,168 @@ export function InventoryWorkspacePage({
 
       {/* 2. قسم فواتير المشتريات */}
       {subTab === "purchases" && (
-        <form
-          onSubmit={handleCreatePurchase}
-          className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3 dark:border-slate-800 dark:bg-slate-900"
-        >
-          <input
-            placeholder="رقم فاتورة المشتريات (اختياري)"
-            value={purchaseInvNo}
-            onChange={(e) => setPurchaseInvNo(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <select
-            value={purchaseSupplierId}
-            onChange={(e) =>
-              setPurchaseSupplierId(e.target.value ? Number(e.target.value) : "")
-            }
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+        <div className="space-y-4">
+          <form
+            onSubmit={handleCreatePurchase}
+            className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3 dark:border-slate-800 dark:bg-slate-900"
           >
-            <option value="">اختر المورد</option>
-            {suppliersList.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={purchaseWarehouseId}
-            onChange={(e) => setPurchaseWarehouseId(Number(e.target.value))}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          >
-            {warehousesList.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={purchaseProductId}
-            onChange={(e) => setPurchaseProductId(Number(e.target.value))}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          >
-            {productsList.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.sku})
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            step="0.1"
-            placeholder="الكمية المورّدة"
-            value={purchaseQty}
-            onChange={(e) => setPurchaseQty(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="تكلفة الوحدة"
-            value={purchaseUnitCost}
-            onChange={(e) => setPurchaseUnitCost(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="المدفوع للمورد (0 للآجل بالكامل)"
-            value={purchasePaid}
-            onChange={(e) => setPurchasePaid(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 md:col-span-2"
-          >
-            تثبيت فاتورة المشتريات وتوريد المخزون
-          </button>
-        </form>
+            <input
+              placeholder="رقم فاتورة المشتريات (اختياري)"
+              value={purchaseInvNo}
+              onChange={(e) => setPurchaseInvNo(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <select
+              value={purchaseSupplierId}
+              onChange={(e) =>
+                setPurchaseSupplierId(e.target.value ? Number(e.target.value) : "")
+              }
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">اختر المورد</option>
+              {suppliersList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={purchaseWarehouseId}
+              onChange={(e) => setPurchaseWarehouseId(Number(e.target.value))}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              {warehousesList.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={purchaseProductId}
+              onChange={(e) => setPurchaseProductId(Number(e.target.value))}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              {productsList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.sku})
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              step="0.1"
+              placeholder="الكمية المورّدة"
+              value={purchaseQty}
+              onChange={(e) => setPurchaseQty(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="تكلفة الوحدة"
+              value={purchaseUnitCost}
+              onChange={(e) => setPurchaseUnitCost(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="المدفوع للمورد (0 للآجل بالكامل)"
+              value={purchasePaid}
+              onChange={(e) => setPurchasePaid(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 md:col-span-2"
+            >
+              تثبيت فاتورة المشتريات وتوريد المخزون
+            </button>
+          </form>
+
+          {/* جدول عرض فواتير الشراء */}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                قائمة فواتير الشراء ({purchaseInvoicesList.length})
+              </h3>
+            </div>
+            {purchaseInvoicesList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                لا توجد فواتير شراء مسجلة بعد.
+              </div>
+            ) : (
+              <table className="w-full text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <th className="py-2 pr-2">رقم الفاتورة</th>
+                    <th className="py-2">المورد</th>
+                    <th className="py-2">المخزن</th>
+                    <th className="py-2">الأصناف المورّدة</th>
+                    <th className="py-2">الإجمالي</th>
+                    <th className="py-2">المدفوع</th>
+                    <th className="py-2">المتبقي آجل</th>
+                    <th className="py-2">الحالة</th>
+                    <th className="py-2">التاريخ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {purchaseInvoicesList.map((inv) => {
+                    const statusLabel =
+                      inv.status === "paid"
+                        ? "مدفوعة"
+                        : inv.status === "partial"
+                        ? "مدفوعة جزئياً"
+                        : inv.status === "credit"
+                        ? "آجل"
+                        : inv.status;
+                    const statusCls =
+                      inv.status === "paid"
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : inv.status === "partial"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300";
+
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 pr-2 font-mono font-bold text-slate-900 dark:text-white">
+                          {inv.invoiceNumber}
+                        </td>
+                        <td className="py-2.5 text-slate-700 dark:text-slate-300">
+                          {inv.supplierName}
+                        </td>
+                        <td className="py-2.5 text-slate-700 dark:text-slate-300">
+                          {inv.warehouseName}
+                        </td>
+                        <td className="max-w-xs py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                          {inv.itemsSummary}
+                        </td>
+                        <td className="py-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                          {inv.totalAmount}
+                        </td>
+                        <td className="py-2.5 font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                          {inv.paidAmount}
+                        </td>
+                        <td className="py-2.5 font-mono font-semibold text-purple-700 dark:text-purple-400">
+                          {inv.remainingAmount}
+                        </td>
+                        <td className="py-2.5">
+                          <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${statusCls}`}>
+                            {statusLabel}
+                          </span>
+                        </td>
+                        <td className="py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                          {inv.createdAt.slice(0, 19).replace("T", " ")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
       )}
 
       {/* 3. قسم الموردين */}

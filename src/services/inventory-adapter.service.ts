@@ -51,12 +51,26 @@ export interface InventoryStockRow {
   quantity: string;
 }
 
+export interface InventoryPurchaseInvoiceRow {
+  id: number;
+  invoiceNumber: string;
+  supplierName: string;
+  warehouseName: string;
+  itemsSummary: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  status: string;
+  createdAt: string;
+}
+
 export interface InventoryWorkspaceService {
   fetchWorkspaceData: () => Promise<{
     products: InventoryProductRow[];
     suppliers: InventorySupplierRow[];
     warehouses: InventoryWarehouseRow[];
     stocks: InventoryStockRow[];
+    purchaseInvoices?: InventoryPurchaseInvoiceRow[];
   }>;
   createSupplier: (input: {
     name: string;
@@ -234,6 +248,7 @@ export const tauriInventoryService: InventoryWorkspaceService = {
         suppliers: InventorySupplierRow[];
         warehouses: InventoryWarehouseRow[];
         stocks: InventoryStockRow[];
+        purchaseInvoices?: InventoryPurchaseInvoiceRow[];
       }>("inventory_fetch_workspace_data");
     }
     return {
@@ -241,6 +256,7 @@ export const tauriInventoryService: InventoryWorkspaceService = {
       suppliers: [],
       warehouses: [{ id: 1, code: "WH_MAIN", name: "المخزن الرئيسي", isMain: true }],
       stocks: [],
+      purchaseInvoices: [],
     };
   },
 
