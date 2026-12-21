@@ -64,6 +64,26 @@ pub fn resolve_bundled_ai_binary(resource_dir: Option<&Path>) -> Option<PathBuf>
     candidates.into_iter().find(|p| p.exists() && p.is_file())
 }
 
+/// البحث عن عميل psql المدمج مع PostgreSQL لتمريره إلى محرك الذكاء الاصطناعي على Windows
+pub fn resolve_bundled_psql_binary(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let psql_name = if cfg!(windows) { "psql.exe" } else { "psql" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(res) = resource_dir {
+        let clean_res = PathBuf::from(
+            res.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_string(),
+        );
+        candidates.push(clean_res.join("_up_").join("pg-runtime").join("pgsql").join("bin").join(psql_name));
+        candidates.push(clean_res.join("pg-runtime").join("pgsql").join("bin").join(psql_name));
+        candidates.push(clean_res.join("pgsql").join("bin").join(psql_name));
+    }
+    candidates.push(PathBuf::from("./pg-runtime/pgsql/bin").join(psql_name));
+    candidates.push(PathBuf::from("../pg-runtime/pgsql/bin").join(psql_name));
+
+    candidates.into_iter().find(|p| p.exists() && p.is_file())
+}
+
 /// اختيار مفسّر Python المناسب تلقائياً: الممرر صراحةً -> venv المحلي -> python3
 pub fn resolve_python_bin(custom_bin: Option<&str>) -> String {
     if let Some(bin) = custom_bin {
@@ -284,10 +304,12 @@ pub fn execute_ai_script_blocking_with_resource_dir(
 
     if !has_custom_override {
         if let Some(bundled_bin) = resolve_bundled_ai_binary(resource_dir) {
+            let bundled_psql = resolve_bundled_psql_binary(resource_dir);
             return run_bundled_ai_binary_blocking(
                 &bundled_bin,
                 &task_name,
                 &database_url,
+                bundled_psql.as_deref(),
                 Duration::from_secs(timeout_secs),
             );
         }
@@ -310,6 +332,7 @@ pub fn run_bundled_ai_binary_blocking(
     binary_path: &Path,
     task_name: &str,
     database_url: &str,
+    psql_path: Option<&Path>,
     timeout: Duration,
 ) -> Result<AiEngineRunResult, String> {
     if !binary_path.exists() {
@@ -327,6 +350,15 @@ pub fn run_bundled_ai_binary_blocking(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
+    }
+    if let Some(psql) = psql_path {
+        cmd.env("TARS_PSQL_PATH", psql);
+        if let Some(pg_bin_dir) = psql.parent() {
+            cmd.env("PG_BIN_DIR", pg_bin_dir);
+            let sep = if cfg!(windows) { ";" } else { ":" };
+            let existing_path = env::var("PATH").unwrap_or_default();
+            cmd.env("PATH", format!("{}{}{}", pg_bin_dir.display(), sep, existing_path));
+        }
     }
     let mut child = cmd
         .arg("--task")
