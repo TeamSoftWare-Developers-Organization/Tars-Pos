@@ -49,6 +49,7 @@ export type RustVerifyInvoiceResult = InvoiceAuditReport;
 
 export interface DailyClosingSummary {
   dailyClosingId: number;
+  businessDate?: string | null;
   openingCashBalance: string;
   cashSalesInflow: string;
   cashReceiptsInflow: string;
@@ -137,10 +138,32 @@ export interface CustomerDebtDto {
   id: number;
   name: string;
   phone: string | null;
+  address?: string | null;
   vehicleInfo: string | null;
   creditLimit: string;
   currentDebt: string;
   availableCredit: string;
+  notes?: string | null;
+  createdAt?: string;
+}
+
+export interface CreateCustomerRequest {
+  name: string;
+  phone?: string | null;
+  address?: string | null;
+  vehicleInfo?: string | null;
+  creditLimit?: string;
+  notes?: string | null;
+}
+
+export interface UpdateCustomerRequest {
+  id: number;
+  name: string;
+  phone?: string | null;
+  address?: string | null;
+  vehicleInfo?: string | null;
+  creditLimit?: string;
+  notes?: string | null;
 }
 
 export interface CustomerStatementEntryDto {
@@ -170,6 +193,7 @@ export interface PosProductDto {
 
 export interface OpenShiftDto {
   id: number;
+  businessDate?: string;
   openingCashBalance: string;
   status: string;
   openedAt: string;

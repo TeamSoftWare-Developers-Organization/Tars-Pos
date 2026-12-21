@@ -210,13 +210,13 @@ export const SalesInvoicesArchiveScreen: React.FC<
                       {row.paymentSummary}
                     </td>
                     <td className="px-4 py-3 font-bold text-amber-600 dark:text-amber-400">
-                      {row.totalAmount} ج.م
+                      {row.totalAmount} د.ل
                     </td>
                     <td className="px-4 py-3 text-emerald-700 dark:text-emerald-400">
-                      {row.paidAmount} ج.م
+                      {row.paidAmount} د.ل
                     </td>
                     <td className="px-4 py-3 text-rose-600 dark:text-rose-400">
-                      {row.remainingAmount} ج.م
+                      {row.remainingAmount} د.ل
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">
                       {new Date(row.createdAt).toLocaleString("ar-EG")}
@@ -332,15 +332,15 @@ export const SalesInvoicesArchiveScreen: React.FC<
                     <span>
                       {item.productName} ({item.quantity} × {item.unitPrice})
                     </span>
-                    <strong>{item.lineTotal} ج.م</strong>
+                    <strong>{item.lineTotal} د.ل</strong>
                   </div>
                 ))}
               </div>
 
               <div className="flex justify-between border-t border-slate-200 pt-2 font-extrabold dark:border-slate-800">
-                <span>الإجمالي النهائي: {selectedDetails.totalAmount} ج.م</span>
-                <span>المدفوع: {selectedDetails.paidAmount} ج.م</span>
-                <span>المتبقي: {selectedDetails.remainingAmount} ج.م</span>
+                <span>الإجمالي النهائي: {selectedDetails.totalAmount} د.ل</span>
+                <span>المدفوع: {selectedDetails.paidAmount} د.ل</span>
+                <span>المتبقي: {selectedDetails.remainingAmount} د.ل</span>
               </div>
             </div>
 

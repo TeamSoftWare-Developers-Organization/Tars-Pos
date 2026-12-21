@@ -100,7 +100,7 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
       });
 
       setSuccessMsg(
-        `تم إصدار سند القبض ${res.receiptNumber} بمبلغ ${res.amount} ج.م. الرصيد المتبقي على العميل: ${res.newCustomerDebt} ج.م`
+        `تم إصدار سند القبض ${res.receiptNumber} بمبلغ ${res.amount} د.ل. الرصيد المتبقي على العميل: ${res.newCustomerDebt} د.ل`
       );
       setReceiptModalCustomer(null);
       await onRefreshData();
@@ -128,7 +128,7 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
               إجمالي مديونيات العملاء (الذمم المدينة)
             </p>
             <p className="text-2xl font-extrabold text-slate-900 dark:text-white">
-              {totalReceivables.toFixed(2)} ج.م
+              {totalReceivables.toFixed(3)} د.ل
             </p>
           </div>
         </div>
@@ -181,10 +181,10 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
                   </p>
                   <div className="mt-2 flex flex-wrap gap-3 text-xs">
                     <span className="rounded-lg bg-rose-50 px-2.5 py-1 font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
-                      الدين الحالي: {customer.currentDebt} ج.م
+                      الدين الحالي: {customer.currentDebt} د.ل
                     </span>
                     <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      حد الائتمان: {customer.creditLimit} ج.م
+                      حد الائتمان: {customer.creditLimit} د.ل
                     </span>
                   </div>
                 </div>
@@ -297,7 +297,7 @@ export const CustomerDebtsScreen: React.FC<CustomerDebtsScreenProps> = ({
               <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-800">
                 الدين الحالي على العميل:{" "}
                 <strong className="text-rose-600 dark:text-rose-400">
-                  {receiptModalCustomer.currentDebt} ج.م
+                  {receiptModalCustomer.currentDebt} د.ل
                 </strong>
               </div>
 

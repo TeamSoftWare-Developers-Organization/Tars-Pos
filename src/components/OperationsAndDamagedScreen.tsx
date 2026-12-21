@@ -100,7 +100,7 @@ export const OperationsAndDamagedScreen: React.FC<
         notes: trnNotes.trim() || null,
       });
       setSuccessMsg(
-        `تم تسجيل مصروف النقل ${res.expenseNumber} بمبلغ ${res.amount} ج.م وتوليد القيد المزدوج.`
+        `تم تسجيل مصروف النقل ${res.expenseNumber} بمبلغ ${res.amount} د.ل وتوليد القيد المزدوج.`
       );
       setTrnAmount("");
       setTrnCarrier("");
@@ -128,7 +128,7 @@ export const OperationsAndDamagedScreen: React.FC<
         reason: dmgReason,
       });
       setSuccessMsg(
-        `تم تسجيل التالف ${res.recordNumber} (${res.productName}) بقيمة خسارة ${res.totalLoss} ج.م.`
+        `تم تسجيل التالف ${res.recordNumber} (${res.productName}) بقيمة خسارة ${res.totalLoss} د.ل.`
       );
       setDmgProductId("");
       setDmgQty("1");
@@ -164,7 +164,7 @@ export const OperationsAndDamagedScreen: React.FC<
         ],
       });
       setSuccessMsg(
-        `تم تسجيل فاتورة الشراء ${res.invoiceNumber} — الإجمالي: ${res.totalAmount} ج.م | الآجل للمورد: ${res.remainingAmount} ج.م`
+        `تم تسجيل فاتورة الشراء ${res.invoiceNumber} — الإجمالي: ${res.totalAmount} د.ل | الآجل للمورد: ${res.remainingAmount} د.ل`
       );
       setPurQty("1");
       setPurCost("");
@@ -325,7 +325,7 @@ export const OperationsAndDamagedScreen: React.FC<
                     </p>
                   </div>
                   <span className="font-extrabold text-rose-600">
-                    -{t.amount} ج.م
+                    -{t.amount} د.ل
                   </span>
                 </div>
               ))}
@@ -504,7 +504,7 @@ export const OperationsAndDamagedScreen: React.FC<
                     </p>
                   </div>
                   <span className="font-extrabold text-rose-600">
-                    خسارة: {d.totalLoss} ج.م
+                    خسارة: {d.totalLoss} د.ل
                   </span>
                 </div>
               ))}

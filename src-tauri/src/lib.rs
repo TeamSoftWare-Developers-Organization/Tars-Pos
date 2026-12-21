@@ -50,11 +50,12 @@ use validations::{
     DailyClosingVariancesRequest,
 };
 use commands::sales_and_receipts::{
-    create_customer_receipt_db, create_sales_invoice_db, get_customer_statement_db,
-    get_customers_with_debts_db, get_pos_bootstrap_data_db, open_daily_shift_db,
+    archive_customer_db, create_customer_db, create_customer_receipt_db,
+    create_sales_invoice_db, get_customer_statement_db, get_customers_with_debts_db,
+    get_pos_bootstrap_data_db, open_daily_shift_db, update_customer_db, CreateCustomerRequest,
     CreateCustomerReceiptRequest, CreateCustomerReceiptResult, CreateSalesInvoiceRequest,
     CreateSalesInvoiceResult, CustomerDebtDto, CustomerStatementEntryDto, OpenShiftDto,
-    PosBootstrapData,
+    PosBootstrapData, UpdateCustomerRequest,
 };
 use commands::updater::UpdateCheckResult;
 
@@ -155,6 +156,21 @@ pub async fn create_customer_receipt(
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_customers_with_debts(only_debtors: bool) -> Result<Vec<CustomerDebtDto>, String> {
     get_customers_with_debts_db(only_debtors).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_customer(request: CreateCustomerRequest) -> Result<CustomerDebtDto, String> {
+    create_customer_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn update_customer(request: UpdateCustomerRequest) -> Result<CustomerDebtDto, String> {
+    update_customer_db(request).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn archive_customer(customer_id: i32) -> Result<bool, String> {
+    archive_customer_db(customer_id).await
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -446,6 +462,9 @@ pub fn run() {
             tauri_commands::create_sales_invoice,
             tauri_commands::create_customer_receipt,
             tauri_commands::get_customers_with_debts,
+            tauri_commands::create_customer,
+            tauri_commands::update_customer,
+            tauri_commands::archive_customer,
             tauri_commands::get_customer_statement,
             tauri_commands::open_daily_shift,
             tauri_commands::get_pos_bootstrap_data,

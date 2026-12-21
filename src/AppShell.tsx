@@ -22,6 +22,7 @@ import {
   ShoppingBag,
   Sun,
   Truck,
+  Users,
   Wifi,
 } from "lucide-react";
 import type {
@@ -46,6 +47,7 @@ import { BackupManagerScreen } from "./components/BackupManagerScreen";
 import { DailyClosingPrintReport } from "./components/DailyClosingPrintReport";
 import { SalesInvoicesArchiveScreen } from "./components/SalesInvoicesArchiveScreen";
 import { OperationsAndDamagedScreen } from "./components/OperationsAndDamagedScreen";
+import { CustomersDirectoryScreen } from "./components/CustomersDirectoryScreen";
 import { DailyClosingPage } from "./pages/DailyClosingPage";
 import { AiInsightsPage } from "./pages/AiInsightsPage";
 import { BackupRestorePage } from "./pages/BackupRestorePage";
@@ -61,6 +63,7 @@ import { tauriInventoryService } from "./services/inventory-adapter.service";
 export type AppSectionId =
   | "pos"
   | "sales_archive"
+  | "customers"
   | "debts"
   | "payment_methods"
   | "returns"
@@ -94,6 +97,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: "pos", label: "نقطة البيع (POS)", permission: "pos.sell", icon: ShoppingBag },
   { id: "sales_archive", label: "أرشيف فواتير البيع", permission: "pos.sell", icon: FileText },
+  { id: "customers", label: "العملاء", permission: "treasury.manage", icon: Users },
   { id: "debts", label: "الديون وسندات القبض", permission: "treasury.manage", icon: Receipt },
   { id: "payment_methods", label: "طرق الدفع والخزائن", permission: "treasury.manage", icon: CreditCard },
   { id: "returns", label: "مرتجعات البيع والشراء", permission: "pos.sell", icon: RotateCcw },
@@ -354,6 +358,11 @@ export function AppShell({
             <SalesInvoicesArchiveScreen
               onNavigateToReturn={() => setActiveSection("returns")}
             />
+          ) : activeSection === "customers" ? (
+            <CustomersDirectoryScreen
+              customers={data.customers}
+              onRefreshData={onRefreshData}
+            />
           ) : activeSection === "debts" ? (
             <CustomerDebtsScreen
               openShift={data.openShift}
@@ -404,10 +413,12 @@ export function AppShell({
                     }`}
                   >
                     <div>
-                      <p className="font-bold">وردية #{item.dailyClosingId}</p>
+                      <p className="font-bold">
+                        يومية {item.businessDate || `#${item.dailyClosingId}`}
+                      </p>
                       <p className="text-xs text-slate-500">
                         {item.status === "closed" ? "مغلقة" : "مفتوحة"} • المتوقع:{" "}
-                        {item.expectedCashInDrawer} ج.م
+                        {item.expectedCashInDrawer} د.ل
                       </p>
                     </div>
                     <span className="text-xs font-bold text-amber-600">

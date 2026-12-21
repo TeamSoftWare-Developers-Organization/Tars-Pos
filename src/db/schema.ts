@@ -119,7 +119,7 @@ export const treasuryAccounts = pgTable("treasury_accounts", {
   code: varchar("code", { length: 50 }).notNull().unique(), // e.g., MAIN_CASH, MAIN_BANK
   name: varchar("name", { length: 120 }).notNull(),
   type: treasuryAccountTypeEnum("type").notNull(), // cash_box | bank_account | wallet
-  currency: varchar("currency", { length: 10 }).default("EGP").notNull(),
+  currency: varchar("currency", { length: 10 }).default("LYD").notNull(),
   balance: numeric("balance", { precision: 14, scale: 2 }).default("0.00").notNull(),
   accountNumber: varchar("account_number", { length: 100 }),
   isDefault: boolean("is_default").default(false).notNull(),
@@ -142,6 +142,7 @@ export const paymentMethods = pgTable("payment_methods", {
 
 export const dailyClosings = pgTable("daily_closings", {
   id: serial("id").primaryKey(),
+  businessDate: varchar("business_date", { length: 10 }), // YYYY-MM-DD بتوقيت الجهاز المحلي
   closingDate: timestamp("closing_date").defaultNow().notNull(),
   openedByUserId: integer("opened_by_user_id").references(() => users.id),
   closedByUserId: integer("closed_by_user_id").references(() => users.id),
@@ -258,6 +259,7 @@ export const customers = pgTable("customers", {
   id: serial("id").primaryKey(),
   name: varchar("name", { length: 150 }).notNull(),
   phone: varchar("phone", { length: 40 }),
+  address: text("address"),
   vehicleInfo: varchar("vehicle_info", { length: 200 }), // نوع وموديل سيارة العميل
   creditLimit: numeric("credit_limit", { precision: 14, scale: 2 }).default("0.00").notNull(),
   currentDebt: numeric("current_debt", { precision: 14, scale: 2 }).default("0.00").notNull(),

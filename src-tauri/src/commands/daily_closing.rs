@@ -9,6 +9,7 @@ use std::str::FromStr;
 #[serde(rename_all = "camelCase")]
 pub struct DailyClosingSummary {
     pub daily_closing_id: i32,
+    pub business_date: Option<String>,
     pub opening_cash_balance: String,
     pub cash_sales_inflow: String,
     pub cash_receipts_inflow: String,
@@ -58,6 +59,7 @@ pub fn compute_closing_math(
 
     DailyClosingSummary {
         daily_closing_id,
+        business_date: None,
         opening_cash_balance: opening_cash.round_dp(2).to_string(),
         cash_sales_inflow: cash_sales.round_dp(2).to_string(),
         cash_receipts_inflow: cash_receipts.round_dp(2).to_string(),
@@ -93,17 +95,20 @@ pub async fn calculate_daily_closing_db(
     // 1. جلب بيانات الوردية المفتوحة
     let shift_row = client
         .query_opt(
-            "SELECT opening_cash_balance::text, status::text, opened_at::text, closed_at::text FROM daily_closings WHERE id = $1",
+            "SELECT opening_cash_balance::text, status::text, opened_at::text, closed_at::text,
+                    COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
+             FROM daily_closings WHERE id = $1",
             &[&daily_closing_id],
         )
         .await
         .map_err(|e| format!("خطأ في استعلام daily_closings: {}", e))?
-        .ok_or_else(|| format!("لم يتم العثور على وردية بالمعرّف {}", daily_closing_id))?;
+        .ok_or_else(|| format!("لم يتم العثور على يومية بالمعرّف {}", daily_closing_id))?;
 
     let opening_str: String = shift_row.get(0);
     let current_status: String = shift_row.get(1);
     let opened_at: Option<String> = shift_row.get(2);
     let closed_at: Option<String> = shift_row.get(3);
+    let business_date: Option<String> = shift_row.get(4);
     let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
 
     // 2. حساب مقبوضات الوردية (فواتير المبيعات + سندات القبض) مفصولة حسب طريقة الدفع
@@ -255,6 +260,7 @@ pub async fn calculate_daily_closing_db(
     summary.sales_returns_bank = sales_returns_bank.round_dp(2).to_string();
     summary.opened_at = opened_at;
     summary.closed_at = closed_at;
+    summary.business_date = business_date;
 
     // 4. حفظ وتقفيل اليومية في قاعدة البيانات إذا طُلب الإغلاق الرسمي
     if persist_close {
@@ -328,9 +334,10 @@ pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, 
                     total_cash_receipts::text, total_bank_receipts::text,
                     total_sales_returns::text, total_sales::text,
                     total_expenses::text, status::text,
-                    opened_at::text, closed_at::text
+                    opened_at::text, closed_at::text,
+                    COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
              FROM daily_closings
-             ORDER BY id DESC LIMIT 20",
+             ORDER BY COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) DESC, id DESC LIMIT 30",
             &[],
         )
         .await
@@ -344,6 +351,7 @@ pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, 
             let non_cash = (bank_total + card_total).round_dp(2);
             DailyClosingSummary {
                 daily_closing_id: r.get(0),
+                business_date: r.get(15),
                 opening_cash_balance: r.get(1),
                 cash_sales_inflow: "0.00".to_string(),
                 cash_receipts_inflow: r.get(7),

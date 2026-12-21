@@ -111,41 +111,55 @@ async fn require_open_shift_tx(
     tx: &Transaction<'_>,
     requested_shift_id: Option<i32>,
 ) -> Result<i32, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if let Some(shift_id) = requested_shift_id {
         let row = tx
             .query_opt(
-                "SELECT id, status::text FROM daily_closings WHERE id = $1 FOR UPDATE",
+                "SELECT id, status::text, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) FROM daily_closings WHERE id = $1 FOR UPDATE",
                 &[&shift_id],
             )
             .await
-            .map_err(|e| format!("خطأ في التحقق من حالة الوردية: {}", e))?
-            .ok_or_else(|| format!("لم يتم العثور على الوردية رقم {}", shift_id))?;
+            .map_err(|e| format!("خطأ في التحقق من حالة اليومية: {}", e))?
+            .ok_or_else(|| format!("لم يتم العثور على اليومية رقم {}", shift_id))?;
 
         let status: String = row.get(1);
+        let bdate: String = row.get(2);
         if status != "open" {
-            return Err("الوردية مغلقة ولا يمكن تسجيل مرتجع عليها.".to_string());
+            return Err("اليومية مغلقة ولا يمكن تسجيل مرتجع عليها.".to_string());
+        }
+        if bdate != today {
+            return Err(format!(
+                "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً.",
+                bdate, bdate
+            ));
+        }
+        Ok(shift_id)
+    } else if let Some(row) = tx
+        .query_opt(
+            "SELECT id, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
+    {
+        let shift_id: i32 = row.get(0);
+        let bdate: String = row.get(1);
+        if bdate != today {
+            return Err(format!(
+                "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً.",
+                bdate, bdate
+            ));
         }
         Ok(shift_id)
     } else {
-        if let Some(row) = tx
-            .query_opt(
-                "SELECT id FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                &[],
+        let created = tx
+            .query_one(
+                "INSERT INTO daily_closings (business_date, opening_cash_balance, status) VALUES ($1, 0.00, 'open'::shift_status) RETURNING id",
+                &[&today],
             )
             .await
-            .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
-        {
-            Ok(row.get(0))
-        } else {
-            let created = tx
-                .query_one(
-                    "INSERT INTO daily_closings (opening_cash_balance, status) VALUES (0.00, 'open') RETURNING id",
-                    &[],
-                )
-                .await
-                .map_err(|e| format!("تعذر فتح اليومية تلقائياً للمرتجع: {}", e))?;
-            Ok(created.get(0))
-        }
+            .map_err(|e| format!("تعذر فتح يومية اليوم تلقائياً للمرتجع: {}", e))?;
+        Ok(created.get(0))
     }
 }
 

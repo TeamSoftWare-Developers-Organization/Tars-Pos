@@ -67,7 +67,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
     try {
       const closedSummary = await closeDailyShift(
         shiftId,
-        actualCashNum.toFixed(2),
+        actualCashNum.toFixed(3),
         notes.trim() || undefined
       );
       onShiftClosed(closedSummary);
@@ -134,7 +134,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         رصيد بداية الوردية:
                       </span>
                       <span className="font-semibold text-slate-900 dark:text-white">
-                        {summary.openingCashBalance} ج.م
+                        {summary.openingCashBalance} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -142,7 +142,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         + مبيعات الكاش:
                       </span>
                       <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {summary.cashSalesInflow} ج.م
+                        {summary.cashSalesInflow} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -150,7 +150,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         + سندات قبض كاش:
                       </span>
                       <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {summary.cashReceiptsInflow} ج.م
+                        {summary.cashReceiptsInflow} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -158,7 +158,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         - مرتجعات مبيعات كاش:
                       </span>
                       <span className="font-semibold text-rose-600 dark:text-rose-400">
-                        {summary.salesReturnsCash} ج.م
+                        {summary.salesReturnsCash} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -166,7 +166,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         - مصروفات النقل النقدية:
                       </span>
                       <span className="font-semibold text-rose-600 dark:text-rose-400">
-                        {summary.transportExpensesCash} ج.م
+                        {summary.transportExpensesCash} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -174,7 +174,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         - مصروفات كاش أخرى:
                       </span>
                       <span className="font-semibold text-rose-600 dark:text-rose-400">
-                        {summary.cashExpensesOutflow} ج.م
+                        {summary.cashExpensesOutflow} د.ل
                       </span>
                     </div>
                     <div className="mt-2 flex justify-between border-t border-emerald-200 pt-2 text-base font-bold dark:border-emerald-800">
@@ -182,7 +182,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         الكاش المتوقع بالدرج:
                       </span>
                       <span className="text-emerald-700 dark:text-emerald-300">
-                        {summary.expectedCashInDrawer} ج.م
+                        {summary.expectedCashInDrawer} د.ل
                       </span>
                     </div>
                   </div>
@@ -200,7 +200,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         إجمالي التحويلات (مبيعات + قبض):
                       </span>
                       <span className="font-semibold text-sky-700 dark:text-sky-300">
-                        {summary.bankTransferTotal} ج.م
+                        {summary.bankTransferTotal} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -208,7 +208,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         منها سندات قبض تحويل:
                       </span>
                       <span className="font-medium text-slate-800 dark:text-slate-200">
-                        {summary.bankReceiptsInflow} ج.م
+                        {summary.bankReceiptsInflow} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -216,7 +216,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         مدفوعات البطاقات:
                       </span>
                       <span className="font-semibold text-sky-700 dark:text-sky-300">
-                        {summary.cardPaymentsTotal} ج.م
+                        {summary.cardPaymentsTotal} د.ل
                       </span>
                     </div>
                     <div className="mt-2 flex justify-between border-t border-sky-200 pt-2 text-base font-bold dark:border-sky-800">
@@ -224,13 +224,13 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                         إجمالي غير النقدي:
                       </span>
                       <span className="text-sky-700 dark:text-sky-300">
-                        {summary.totalNonCash} ج.م
+                        {summary.totalNonCash} د.ل
                       </span>
                     </div>
                     <div className="flex justify-between pt-1 text-xs text-slate-500 dark:text-slate-400">
                       <span>إجمالي مبيعات الوردية (كل القنوات):</span>
                       <span className="font-semibold">
-                        {summary.totalRevenueAllChannels} ج.م
+                        {summary.totalRevenueAllChannels} د.ل
                       </span>
                     </div>
                   </div>
@@ -282,7 +282,7 @@ export const ShiftClosingModal: React.FC<ShiftClosingModalProps> = ({
                       <span>
                         {liveVariance === null
                           ? "--"
-                          : `${liveVariance > 0 ? "+" : ""}${liveVariance.toFixed(2)} ج.م`}
+                          : `${liveVariance > 0 ? "+" : ""}${liveVariance.toFixed(3)} د.ل`}
                       </span>
                     </div>
                   </div>

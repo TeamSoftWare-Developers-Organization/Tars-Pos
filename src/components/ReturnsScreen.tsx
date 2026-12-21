@@ -124,7 +124,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
           items: lines,
         });
         setSuccessMsg(
-          `تم اعتماد مرتجع المبيعات ${res.returnNumber} بمبلغ ${res.totalAmount} ج.م وتحديث المخزون والقيد المزدوج.`
+          `تم اعتماد مرتجع المبيعات ${res.returnNumber} بمبلغ ${res.totalAmount} د.ل وتحديث المخزون والقيد المزدوج.`
         );
       } else {
         const res = await createPurchaseReturn({
@@ -140,7 +140,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
           items: lines,
         });
         setSuccessMsg(
-          `تم اعتماد مرتجع المشتريات ${res.returnNumber} بمبلغ ${res.totalAmount} ج.م وتحديث المخزون والقيد المزدوج.`
+          `تم اعتماد مرتجع المشتريات ${res.returnNumber} بمبلغ ${res.totalAmount} د.ل وتحديث المخزون والقيد المزدوج.`
         );
       }
 
@@ -236,7 +236,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                   : bootstrap.purchaseInvoices
                 ).map((inv) => (
                   <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNumber} ({inv.totalAmount} ج.م)
+                    {inv.invoiceNumber} ({inv.totalAmount} د.ل)
                   </option>
                 ))}
               </select>
@@ -401,7 +401,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
 
           <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
             <span className="text-base font-extrabold text-amber-600 dark:text-amber-400">
-              إجمالي المرتجع: {totalAmount.toFixed(2)} ج.م
+              إجمالي المرتجع: {totalAmount.toFixed(3)} د.ل
             </span>
             <button
               type="button"
@@ -441,7 +441,7 @@ export const ReturnsScreen: React.FC<ReturnsScreenProps> = ({
                     </p>
                   </div>
                   <span className="font-extrabold text-amber-600 dark:text-amber-400">
-                    {r.totalAmount} ج.م
+                    {r.totalAmount} د.ل
                   </span>
                 </div>
               ))}

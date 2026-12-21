@@ -70,7 +70,11 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
         ALTER TABLE "purchase_invoices"
             ADD COLUMN IF NOT EXISTS "due_date" timestamptz;
 
+        ALTER TABLE "customers"
+            ADD COLUMN IF NOT EXISTS "address" text;
+
         ALTER TABLE "daily_closings"
+            ADD COLUMN IF NOT EXISTS "business_date" varchar(10),
             ADD COLUMN IF NOT EXISTS "total_cash_receipts" numeric(14, 2) DEFAULT '0.00' NOT NULL,
             ADD COLUMN IF NOT EXISTS "total_bank_receipts" numeric(14, 2) DEFAULT '0.00' NOT NULL,
             ADD COLUMN IF NOT EXISTS "total_sales_returns" numeric(14, 2) DEFAULT '0.00' NOT NULL;
@@ -217,6 +221,18 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
             "created_at" timestamptz DEFAULT now() NOT NULL
         );
 
+        UPDATE "daily_closings"
+        SET "business_date" = to_char("opened_at", 'YYYY-MM-DD')
+        WHERE "business_date" IS NULL;
+
+        UPDATE "treasury_accounts"
+        SET "currency" = 'LYD'
+        WHERE "currency" = 'EGP';
+
+        INSERT INTO "system_settings" ("key", "value", "description") VALUES
+            ('currency_code', 'LYD', 'العملة الافتراضية (الدينار الليبي)'),
+            ('currency_symbol', 'د.ل', 'رمز عرض العملة')
+        ON CONFLICT ("key") DO NOTHING;
         INSERT INTO "accounts" ("code", "name", "account_type") VALUES
             ('1010', 'خزينة الكاش الرئيسية', 'asset'),
             ('1020', 'الحساب البنكي / التحويلات', 'asset'),
@@ -235,8 +251,8 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
         ON CONFLICT ("code") DO NOTHING;
 
         INSERT INTO "treasury_accounts" ("code", "name", "type", "currency", "balance", "is_default", "is_active") VALUES
-            ('MAIN_CASH', 'خزينة الكاش الرئيسية', 'cash_box', 'EGP', 0.00, true, true),
-            ('MAIN_BANK', 'حساب البنك / التحويلات', 'bank_account', 'EGP', 0.00, false, true)
+            ('MAIN_CASH', 'خزينة الكاش الرئيسية', 'cash_box', 'LYD', 0.00, true, true),
+            ('MAIN_BANK', 'حساب البنك / التحويلات', 'bank_account', 'LYD', 0.00, false, true)
         ON CONFLICT ("code") DO NOTHING;
 
         INSERT INTO "payment_methods" ("code", "name", "treasury_account_id", "requires_reference", "is_active")

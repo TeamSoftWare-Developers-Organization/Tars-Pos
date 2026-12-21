@@ -97,10 +97,36 @@ pub struct CustomerDebtDto {
     pub id: i32,
     pub name: String,
     pub phone: Option<String>,
+    pub address: Option<String>,
     pub vehicle_info: Option<String>,
     pub credit_limit: String,
     pub current_debt: String,
     pub available_credit: String,
+    pub notes: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateCustomerRequest {
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub vehicle_info: Option<String>,
+    pub credit_limit: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCustomerRequest {
+    pub id: i32,
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub vehicle_info: Option<String>,
+    pub credit_limit: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -136,6 +162,7 @@ pub struct PosProductDto {
 #[serde(rename_all = "camelCase")]
 pub struct OpenShiftDto {
     pub id: i32,
+    pub business_date: String,
     pub opening_cash_balance: String,
     pub status: String,
     pub opened_at: String,
@@ -155,49 +182,78 @@ pub struct PosBootstrapData {
 // ==========================================
 
 /// حماية الوردية: التحقق من وجود وردية مفتوحة (open) وإرجاع معرّفها
+/// حماية اليومية (كل يوم بيومه): تفتح يومية تلقائياً لليوم الحالي وتمنع التداخل مع يوم سابق غير مغلق
 async fn require_open_shift_tx(
     tx: &Transaction<'_>,
     requested_shift_id: Option<i32>,
 ) -> Result<i32, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
     if let Some(shift_id) = requested_shift_id {
         let row = tx
             .query_opt(
-                "SELECT id, status::text FROM daily_closings WHERE id = $1 FOR UPDATE",
+                "SELECT id, status::text, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) FROM daily_closings WHERE id = $1 FOR UPDATE",
                 &[&shift_id],
             )
             .await
-            .map_err(|e| format!("خطأ في التحقق من حالة الوردية: {}", e))?
-            .ok_or_else(|| format!("لم يتم العثور على الوردية رقم {}", shift_id))?;
+            .map_err(|e| format!("خطأ في التحقق من حالة اليومية: {}", e))?
+            .ok_or_else(|| format!("لم يتم العثور على اليومية رقم {}", shift_id))?;
 
         let status: String = row.get(1);
+        let bdate: String = row.get(2);
         if status != "open" {
             return Err(format!(
-                "الوردية رقم {} مغلقة بالفعل ولا يمكن تسجيل أي مبيعات أو سندات عليها.",
+                "اليومية رقم {} مغلقة بالفعل ولا يمكن تسجيل أي مبيعات أو سندات عليها.",
                 shift_id
+            ));
+        }
+        if bdate != today {
+            return Err(format!(
+                "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق وترحيل يومية {} أولاً قبل بدء عمليات اليوم ({}).",
+                bdate, bdate, today
+            ));
+        }
+        Ok(shift_id)
+    } else if let Some(row) = tx
+        .query_opt(
+            "SELECT id, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
+             FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
+    {
+        let shift_id: i32 = row.get(0);
+        let bdate: String = row.get(1);
+        if bdate != today {
+            return Err(format!(
+                "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق وترحيل يومية {} أولاً قبل بدء عمليات اليوم ({}).",
+                bdate, bdate, today
             ));
         }
         Ok(shift_id)
     } else {
-        if let Some(row) = tx
+        let last_closed = tx
             .query_opt(
-                "SELECT id FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+                "SELECT COALESCE(actual_cash_counted, expected_cash_total, 0)::text
+                 FROM daily_closings WHERE status = 'closed' ORDER BY id DESC LIMIT 1",
                 &[],
             )
             .await
-            .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
-        {
-            Ok(row.get(0))
-        } else {
-            // بدون نظام ورديات: فتح يومية نشطة تلقائياً عند أول عملية بيع أو قبض
-            let created = tx
-                .query_one(
-                    "INSERT INTO daily_closings (opening_cash_balance, status) VALUES (0.00, 'open') RETURNING id",
-                    &[],
-                )
-                .await
-                .map_err(|e| format!("تعذر فتح اليومية تلقائياً: {}", e))?;
-            Ok(created.get(0))
-        }
+            .ok()
+            .flatten()
+            .and_then(|r| Decimal::from_str(&r.get::<_, String>(0)).ok())
+            .unwrap_or(dec!(0));
+
+        let created = tx
+            .query_one(
+                "INSERT INTO daily_closings (business_date, opening_cash_balance, status)
+                 VALUES ($1, $2, 'open'::shift_status) RETURNING id",
+                &[&today, &last_closed],
+            )
+            .await
+            .map_err(|e| format!("تعذر فتح يومية اليوم ({}) تلقائياً: {}", today, e))?;
+        Ok(created.get(0))
     }
 }
 
@@ -834,12 +890,12 @@ pub async fn get_customers_with_debts_db(only_debtors: bool) -> Result<Vec<Custo
     ensure_accounting_schema(&client).await?;
 
     let sql = if only_debtors {
-        "SELECT id, name, phone, vehicle_info, credit_limit::text, current_debt::text
+        "SELECT id, name, phone, address, vehicle_info, credit_limit::text, current_debt::text, notes, created_at::text
          FROM customers
          WHERE is_active = true AND current_debt > 0
          ORDER BY current_debt DESC, name ASC"
     } else {
-        "SELECT id, name, phone, vehicle_info, credit_limit::text, current_debt::text
+        "SELECT id, name, phone, address, vehicle_info, credit_limit::text, current_debt::text, notes, created_at::text
          FROM customers
          WHERE is_active = true
          ORDER BY current_debt DESC, name ASC"
@@ -852,24 +908,133 @@ pub async fn get_customers_with_debts_db(only_debtors: bool) -> Result<Vec<Custo
 
     let mut list = Vec::new();
     for row in rows {
-        let limit_str: String = row.get(4);
-        let debt_str: String = row.get(5);
+        let limit_str: String = row.get(5);
+        let debt_str: String = row.get(6);
         let limit = Decimal::from_str(&limit_str).unwrap_or(dec!(0));
         let debt = Decimal::from_str(&debt_str).unwrap_or(dec!(0));
-        let available = (limit - debt).max(dec!(0)).round_dp(2);
+        let available = (limit - debt).max(dec!(0)).round_dp(3);
 
         list.push(CustomerDebtDto {
             id: row.get(0),
             name: row.get(1),
             phone: row.get(2),
-            vehicle_info: row.get(3),
-            credit_limit: limit.round_dp(2).to_string(),
-            current_debt: debt.round_dp(2).to_string(),
+            address: row.get(3),
+            vehicle_info: row.get(4),
+            credit_limit: limit.round_dp(3).to_string(),
+            current_debt: debt.round_dp(3).to_string(),
             available_credit: available.to_string(),
+            notes: row.get(7),
+            created_at: row.get(8),
         });
     }
 
     Ok(list)
+}
+
+pub async fn create_customer_db(req: CreateCustomerRequest) -> Result<CustomerDebtDto, String> {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err("اسم العميل مطلوب.".to_string());
+    }
+    let limit = match req.credit_limit.as_deref() {
+        Some(s) if !s.trim().is_empty() => parse_non_negative_decimal(s, "creditLimit")?.round_dp(2),
+        _ => dec!(0),
+    };
+
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await?;
+
+    let row = client
+        .query_one(
+            "INSERT INTO customers (name, phone, address, vehicle_info, credit_limit, notes, is_active)
+             VALUES ($1, $2, $3, $4, $5, $6, true)
+             RETURNING id, name, phone, address, vehicle_info, credit_limit::text, current_debt::text, notes, created_at::text",
+            &[
+                &name,
+                &req.phone.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &req.address.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &req.vehicle_info.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &limit,
+                &req.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل إضافة العميل: {}", e))?;
+
+    Ok(CustomerDebtDto {
+        id: row.get(0),
+        name: row.get(1),
+        phone: row.get(2),
+        address: row.get(3),
+        vehicle_info: row.get(4),
+        credit_limit: row.get(5),
+        current_debt: row.get(6),
+        available_credit: row.get(5),
+        notes: row.get(7),
+        created_at: row.get(8),
+    })
+}
+
+pub async fn update_customer_db(req: UpdateCustomerRequest) -> Result<CustomerDebtDto, String> {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err("اسم العميل مطلوب.".to_string());
+    }
+    let limit = match req.credit_limit.as_deref() {
+        Some(s) if !s.trim().is_empty() => parse_non_negative_decimal(s, "creditLimit")?.round_dp(2),
+        _ => dec!(0),
+    };
+
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await?;
+
+    let row = client
+        .query_one(
+            "UPDATE customers
+             SET name = $2, phone = $3, address = $4, vehicle_info = $5, credit_limit = $6, notes = $7
+             WHERE id = $1
+             RETURNING id, name, phone, address, vehicle_info, credit_limit::text, current_debt::text, notes, created_at::text",
+            &[
+                &req.id,
+                &name,
+                &req.phone.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &req.address.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &req.vehicle_info.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                &limit,
+                &req.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            ],
+        )
+        .await
+        .map_err(|e| format!("فشل تعديل بيانات العميل: {}", e))?;
+
+    let lim = Decimal::from_str(&row.get::<_, String>(5)).unwrap_or(dec!(0));
+    let debt = Decimal::from_str(&row.get::<_, String>(6)).unwrap_or(dec!(0));
+    let avail = (lim - debt).max(dec!(0)).round_dp(2);
+
+    Ok(CustomerDebtDto {
+        id: row.get(0),
+        name: row.get(1),
+        phone: row.get(2),
+        address: row.get(3),
+        vehicle_info: row.get(4),
+        credit_limit: row.get(5),
+        current_debt: row.get(6),
+        available_credit: avail.to_string(),
+        notes: row.get(7),
+        created_at: row.get(8),
+    })
+}
+
+pub async fn archive_customer_db(customer_id: i32) -> Result<bool, String> {
+    let client = connect_db().await?;
+    let affected = client
+        .execute(
+            "UPDATE customers SET is_active = false WHERE id = $1",
+            &[&customer_id],
+        )
+        .await
+        .map_err(|e| format!("فشل أرشفة العميل: {}", e))?;
+    Ok(affected > 0)
 }
 
 pub async fn get_customer_statement_db(
@@ -930,39 +1095,50 @@ pub async fn open_daily_shift_db(
     let client = connect_db().await?;
     ensure_accounting_schema(&client).await?;
 
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
     let existing = client
         .query_opt(
-            "SELECT id, opening_cash_balance::text, status::text, opened_at::text
+            "SELECT id, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')), opening_cash_balance::text, status::text, opened_at::text
              FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1",
             &[],
         )
         .await
-        .map_err(|e| format!("خطأ في التحقق من الورديات المفتوحة: {}", e))?;
+        .map_err(|e| format!("خطأ في التحقق من اليومية المفتوحة: {}", e))?;
 
     if let Some(row) = existing {
+        let bdate: String = row.get(1);
+        if bdate != today {
+            return Err(format!(
+                "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً قبل فتح يومية اليوم ({}).",
+                bdate, bdate, today
+            ));
+        }
         return Ok(OpenShiftDto {
             id: row.get(0),
-            opening_cash_balance: row.get(1),
-            status: row.get(2),
-            opened_at: row.get(3),
+            business_date: bdate,
+            opening_cash_balance: row.get(2),
+            status: row.get(3),
+            opened_at: row.get(4),
         });
     }
 
     let row = client
         .query_one(
-            "INSERT INTO daily_closings (opened_by_user_id, status, opening_cash_balance)
-             VALUES ($1, 'open'::shift_status, $2)
-             RETURNING id, opening_cash_balance::text, status::text, opened_at::text",
-            &[&opened_by_user_id, &opening],
+            "INSERT INTO daily_closings (business_date, opened_by_user_id, status, opening_cash_balance)
+             VALUES ($1, $2, 'open'::shift_status, $3)
+             RETURNING id, business_date, opening_cash_balance::text, status::text, opened_at::text",
+            &[&today, &opened_by_user_id, &opening],
         )
         .await
-        .map_err(|e| format!("فشل فتح وردية جديدة: {}", e))?;
+        .map_err(|e| format!("فشل فتح يومية جديدة: {}", e))?;
 
     Ok(OpenShiftDto {
         id: row.get(0),
-        opening_cash_balance: row.get(1),
-        status: row.get(2),
-        opened_at: row.get(3),
+        business_date: row.get(1),
+        opening_cash_balance: row.get(2),
+        status: row.get(3),
+        opened_at: row.get(4),
     })
 }
 
@@ -981,18 +1157,19 @@ pub async fn get_pos_bootstrap_data_db() -> Result<PosBootstrapData, String> {
 
     let shift_row = client
         .query_opt(
-            "SELECT id, opening_cash_balance::text, status::text, opened_at::text
+            "SELECT id, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')), opening_cash_balance::text, status::text, opened_at::text
              FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1",
             &[],
         )
         .await
-        .map_err(|e| format!("فشل جلب الوردية المفتوحة: {}", e))?;
+        .map_err(|e| format!("فشل جلب اليومية المفتوحة: {}", e))?;
 
     let open_shift = shift_row.map(|row| OpenShiftDto {
         id: row.get(0),
-        opening_cash_balance: row.get(1),
-        status: row.get(2),
-        opened_at: row.get(3),
+        business_date: row.get(1),
+        opening_cash_balance: row.get(2),
+        status: row.get(3),
+        opened_at: row.get(4),
     });
 
     let prod_rows = client

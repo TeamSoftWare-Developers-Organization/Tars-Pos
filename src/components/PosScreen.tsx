@@ -95,8 +95,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     const receiptItems = cart.map((item) => ({
       productName: item.product.name,
       quantity: String(item.quantity),
-      unitPrice: item.unitPrice.toFixed(2),
-      lineTotal: (item.quantity * item.unitPrice).toFixed(2),
+      unitPrice: item.unitPrice.toFixed(3),
+      lineTotal: (item.quantity * item.unitPrice).toFixed(3),
     }));
     setPrintReceiptData({
       invoiceNumber:
@@ -104,16 +104,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       dateTime: new Date().toLocaleString("ar-EG"),
       customerName: selectedCustomer?.name ?? "عميل نقدي عام",
       items: receiptItems,
-      subtotal: subtotal.toFixed(2),
-      discountAmount: discountNum.toFixed(2),
+      subtotal: subtotal.toFixed(3),
+      discountAmount: discountNum.toFixed(3),
       taxAmount: "0.00",
-      totalAmount: totalAmount.toFixed(2),
-      cashPaid: resolvedPayments.cash.toFixed(2),
-      bankTransferPaid: resolvedPayments.bank.toFixed(2),
+      totalAmount: totalAmount.toFixed(3),
+      cashPaid: resolvedPayments.cash.toFixed(3),
+      bankTransferPaid: resolvedPayments.bank.toFixed(3),
       bankTransferRef: bankRef || null,
       cardPaid: "0.00",
       cardRef: null,
-      remainingCredit: resolvedPayments.credit.toFixed(2),
+      remainingCredit: resolvedPayments.credit.toFixed(3),
     });
     setTimeout(() => window.print(), 100);
   };
@@ -350,7 +350,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     }
     if (isCreditOverLimit) {
       setErrorMsg(
-        `المبلغ الآجل (${resolvedPayments.credit.toFixed(2)}) يتجاوز حد الائتمان المتاح للعميل (${availableCreditNum.toFixed(2)}).`
+        `المبلغ الآجل (${resolvedPayments.credit.toFixed(3)}) يتجاوز حد الائتمان المتاح للعميل (${availableCreditNum.toFixed(3)}).`
       );
       return;
     }
@@ -359,13 +359,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     if (resolvedPayments.cash > 0) {
       payments.push({
         paymentMethodCode: "cash",
-        amount: resolvedPayments.cash.toFixed(2),
+        amount: resolvedPayments.cash.toFixed(3),
       });
     }
     if (resolvedPayments.bank > 0) {
       payments.push({
         paymentMethodCode: "bank_transfer",
-        amount: resolvedPayments.bank.toFixed(2),
+        amount: resolvedPayments.bank.toFixed(3),
         referenceNumber: bankRef.trim(),
       });
     }
@@ -376,14 +376,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         customerId: selectedCustomer ? selectedCustomer.id : null,
         warehouseId: defaultWarehouseId,
         dailyClosingId: openShift && openShift.status === "open" ? openShift.id : null,
-        discountAmount: discountNum.toFixed(2),
+        discountAmount: discountNum.toFixed(3),
         taxAmount: "0.00",
         dueDate: resolvedPayments.credit > 0 && dueDate ? dueDate : null,
         notes: notes.trim() || null,
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity.toFixed(3),
-          unitPrice: item.unitPrice.toFixed(2),
+          unitPrice: item.unitPrice.toFixed(3),
           discount: "0.00",
           saleUnit: item.saleUnit,
         })),
@@ -450,7 +450,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <span>
             تم اعتماد الفاتورة <strong>{lastInvoice.invoiceNumber}</strong> وتوليد القيد{" "}
             <strong>{lastInvoice.journalEntryNumber}</strong> — الإجمالي:{" "}
-            {lastInvoice.totalAmount} ج.م (كاش: {lastInvoice.cashPaid} | تحويل:{" "}
+            {lastInvoice.totalAmount} د.ل (كاش: {lastInvoice.cashPaid} | تحويل:{" "}
             {lastInvoice.bankTransferPaid} | آجل: {lastInvoice.remainingCredit})
           </span>
         </div>
@@ -584,7 +584,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                     <span className="text-lg font-extrabold text-amber-600 dark:text-amber-400">
-                      {product.sellingPrice} ج.م
+                      {product.sellingPrice} د.ل
                     </span>
                     <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
                       + إضافة
@@ -660,11 +660,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         {item.product.name}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {item.unitPrice.toFixed(2)} × {item.quantity} (
+                        {item.unitPrice.toFixed(3)} × {item.quantity} (
                         {item.saleUnit === "box"
                           ? `صندوق × ${item.product.unitsPerBox}`
                           : item.product.unit}
-                        ) = {(item.unitPrice * item.quantity).toFixed(2)} ج.م
+                        ) = {(item.unitPrice * item.quantity).toFixed(3)} د.ل
                       </p>
                       {Number(item.product.unitsPerBox) > 1 && (
                         <button
@@ -712,7 +712,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   المجموع الفرعي:
                 </span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {subtotal.toFixed(2)} ج.م
+                  {subtotal.toFixed(3)} د.ل
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3">
@@ -730,7 +730,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               </div>
               <div className="flex items-center justify-between text-lg font-extrabold text-amber-600 dark:text-amber-400">
                 <span>الإجمالي النهائي:</span>
-                <span>{totalAmount.toFixed(2)} ج.م</span>
+                <span>{totalAmount.toFixed(3)} د.ل</span>
               </div>
             </div>
 
@@ -802,7 +802,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                       المتبقي آجل على العميل:
                     </span>
                     <span className="text-amber-600 dark:text-amber-400">
-                      {resolvedPayments.credit.toFixed(2)} ج.م
+                      {resolvedPayments.credit.toFixed(3)} د.ل
                     </span>
                   </div>
                 </div>
@@ -862,11 +862,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   >
                     <div className="flex justify-between">
                       <span>الرصيد/الدين الحالي:</span>
-                      <strong>{selectedCustomer.currentDebt} ج.م</strong>
+                      <strong>{selectedCustomer.currentDebt} د.ل</strong>
                     </div>
                     <div className="flex justify-between">
                       <span>حد الائتمان المتاح:</span>
-                      <strong>{selectedCustomer.availableCredit} ج.م</strong>
+                      <strong>{selectedCustomer.availableCredit} د.ل</strong>
                     </div>
                   </div>
                 )}
@@ -905,7 +905,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             >
               {submitting
                 ? "جاري تسجيل الفاتورة والقيد..."
-                : `اعتماد الفاتورة (${totalAmount.toFixed(2)} ج.م)`}
+                : `اعتماد الفاتورة (${totalAmount.toFixed(3)} د.ل)`}
             </button>
 
             <button

@@ -6,6 +6,7 @@ import type {
   BackupResult,
   CreateCustomerReceiptRequest,
   CreateCustomerReceiptResult,
+  CreateCustomerRequest,
   CreatePurchaseCreditInvoiceRequest,
   CreatePurchaseCreditInvoiceResult,
   CreatePurchaseReturnRequest,
@@ -29,6 +30,7 @@ import type {
   SalesInvoiceDetailsDto,
   SaveBackupProfileRequest,
   TransportExpenseDto,
+  UpdateCustomerRequest,
   UpdateCheckResult,
   UpdateProgressPayload,
 } from "../tauri-types";
@@ -267,6 +269,63 @@ export async function getCustomersWithDebts(
     return invoke<CustomerDebtDto[]>("get_customers_with_debts", { onlyDebtors });
   }
   return mockCustomers.filter((c) => !onlyDebtors || Number(c.currentDebt) > 0);
+}
+
+export async function createCustomer(
+  request: CreateCustomerRequest
+): Promise<CustomerDebtDto> {
+  if (isTauriRuntime()) {
+    return invoke<CustomerDebtDto>("create_customer", { request });
+  }
+  const created: CustomerDebtDto = {
+    id: Date.now(),
+    name: request.name,
+    phone: request.phone ?? null,
+    address: request.address ?? null,
+    vehicleInfo: request.vehicleInfo ?? null,
+    creditLimit: Number(request.creditLimit || 0).toFixed(3),
+    currentDebt: "0.000",
+    availableCredit: Number(request.creditLimit || 0).toFixed(3),
+    notes: request.notes ?? null,
+    createdAt: new Date().toISOString(),
+  };
+  mockCustomers = [created, ...mockCustomers];
+  return created;
+}
+
+export async function updateCustomer(
+  request: UpdateCustomerRequest
+): Promise<CustomerDebtDto> {
+  if (isTauriRuntime()) {
+    return invoke<CustomerDebtDto>("update_customer", { request });
+  }
+  let updated: CustomerDebtDto | null = null;
+  mockCustomers = mockCustomers.map((c) => {
+    if (c.id !== request.id) return c;
+    const lim = Number(request.creditLimit || 0);
+    const debt = Number(c.currentDebt);
+    updated = {
+      ...c,
+      name: request.name,
+      phone: request.phone ?? null,
+      address: request.address ?? null,
+      vehicleInfo: request.vehicleInfo ?? null,
+      creditLimit: lim.toFixed(3),
+      availableCredit: Math.max(0, lim - debt).toFixed(3),
+      notes: request.notes ?? null,
+    };
+    return updated;
+  });
+  if (!updated) throw new Error("العميل غير موجود.");
+  return updated;
+}
+
+export async function archiveCustomer(customerId: number): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>("archive_customer", { customerId });
+  }
+  mockCustomers = mockCustomers.filter((c) => c.id !== customerId);
+  return true;
 }
 
 export async function getCustomerStatement(

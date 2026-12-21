@@ -21,7 +21,7 @@ async function seed() {
           code: "MAIN_CASH",
           name: "خزينة الكاش الرئيسية",
           type: "cash_box",
-          currency: "EGP",
+          currency: "LYD",
           balance: "0.00",
           isDefault: true,
           isActive: true,
@@ -30,7 +30,7 @@ async function seed() {
           code: "MAIN_BANK",
           name: "حساب التحويل / البنك الرئيسي",
           type: "bank_account",
-          currency: "EGP",
+          currency: "LYD",
           balance: "0.00",
           isDefault: false,
           isActive: true,
@@ -99,6 +99,16 @@ async function seed() {
           key: "max_credit_ratio",
           value: "30",
           description: "الحد الأقصى لنسبة المبيعات الآجلة المسموح بها (30%)",
+        },
+        {
+          key: "currency_code",
+          value: "LYD",
+          description: "رمز العملة الافتراضي (الدينار الليبي)",
+        },
+        {
+          key: "currency_symbol",
+          value: "د.ل",
+          description: "رمز عرض العملة",
         },
       ])
       .onConflictDoNothing({ target: systemSettings.key });

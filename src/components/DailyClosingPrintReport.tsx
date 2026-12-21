@@ -31,9 +31,9 @@ export const DailyClosingPrintReport: React.FC<DailyClosingPrintReportProps> = (
     >
       <div className="border-b-2 border-slate-800 pb-3 text-center">
         <h2 className="text-lg font-extrabold">Tars POS — تَرس لقطع الغيار والزيوت</h2>
-        <p className="font-bold text-slate-700">تقرير إغلاق اليومية والوردية</p>
+        <p className="font-bold text-slate-700">تقرير إغلاق اليومية المستقل</p>
         <p className="mt-1 text-xs text-slate-600">
-          رقم الوردية: #{summary.dailyClosingId} • الحالة:{" "}
+          تاريخ اليومية: {summary.businessDate || "اليوم"} • رقم السجل: #{summary.dailyClosingId} • الحالة:{" "}
           {summary.status === "closed" ? "مغلقة ومعتمدة" : "مفتوحة (معاينة)"}
         </p>
       </div>
@@ -65,41 +65,41 @@ export const DailyClosingPrintReport: React.FC<DailyClosingPrintReportProps> = (
         <div className="space-y-1.5">
           <div className="flex justify-between">
             <span>رصيد بداية الوردية:</span>
-            <span className="font-semibold">{summary.openingCashBalance} ج.م</span>
+            <span className="font-semibold">{summary.openingCashBalance} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>+ مبيعات الكاش:</span>
-            <span className="font-semibold">{summary.cashSalesInflow} ج.م</span>
+            <span className="font-semibold">{summary.cashSalesInflow} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>+ سندات قبض كاش:</span>
-            <span className="font-semibold">{summary.cashReceiptsInflow} ج.م</span>
+            <span className="font-semibold">{summary.cashReceiptsInflow} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>- مرتجعات مبيعات كاش:</span>
-            <span className="font-semibold">{summary.salesReturnsCash} ج.م</span>
+            <span className="font-semibold">{summary.salesReturnsCash} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>- مصروفات النقل النقدية:</span>
-            <span className="font-semibold">{summary.transportExpensesCash} ج.م</span>
+            <span className="font-semibold">{summary.transportExpensesCash} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>- مصروفات كاش أخرى:</span>
-            <span className="font-semibold">{summary.cashExpensesOutflow} ج.م</span>
+            <span className="font-semibold">{summary.cashExpensesOutflow} د.ل</span>
           </div>
           <div className="flex justify-between border-t border-slate-300 pt-1.5 font-extrabold">
             <span>الكاش المتوقع بالدرج (Expected Cash):</span>
-            <span>{summary.expectedCashInDrawer} ج.م</span>
+            <span>{summary.expectedCashInDrawer} د.ل</span>
           </div>
           <div className="flex justify-between font-bold">
             <span>الكاش الفعلي المعدود (Actual Cash):</span>
-            <span>{actualVal !== null ? `${actualVal.toFixed(2)} ج.م` : "--"}</span>
+            <span>{actualVal !== null ? `${actualVal.toFixed(3)} د.ل` : "--"}</span>
           </div>
           <div className="flex justify-between font-extrabold">
             <span>فارق الصندوق (Cash Variance):</span>
             <span>
               {variance !== null
-                ? `${variance > 0 ? "+" : ""}${variance.toFixed(2)} ج.م (${
+                ? `${variance > 0 ? "+" : ""}${variance.toFixed(3)} د.ل (${
                     variance === 0 ? "متطابق" : variance < 0 ? "عجز" : "زيادة"
                   })`
                 : "--"}
@@ -116,23 +116,23 @@ export const DailyClosingPrintReport: React.FC<DailyClosingPrintReportProps> = (
         <div className="space-y-1.5">
           <div className="flex justify-between">
             <span>إجمالي التحويلات المصرفية (مبيعات + قبض):</span>
-            <span className="font-semibold">{summary.bankTransferTotal} ج.م</span>
+            <span className="font-semibold">{summary.bankTransferTotal} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>منها سندات قبض تحويل:</span>
-            <span className="font-semibold">{summary.bankReceiptsInflow} ج.م</span>
+            <span className="font-semibold">{summary.bankReceiptsInflow} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>مرتجعات مبيعات تحويل بنكي:</span>
-            <span className="font-semibold">{summary.salesReturnsBank} ج.م</span>
+            <span className="font-semibold">{summary.salesReturnsBank} د.ل</span>
           </div>
           <div className="flex justify-between">
             <span>مدفوعات البطاقات:</span>
-            <span className="font-semibold">{summary.cardPaymentsTotal} ج.م</span>
+            <span className="font-semibold">{summary.cardPaymentsTotal} د.ل</span>
           </div>
           <div className="flex justify-between border-t border-slate-300 pt-1.5 font-extrabold">
             <span>إجمالي الإيرادات (كاش + غير نقدي):</span>
-            <span>{summary.totalRevenueAllChannels} ج.م</span>
+            <span>{summary.totalRevenueAllChannels} د.ل</span>
           </div>
         </div>
       </div>
