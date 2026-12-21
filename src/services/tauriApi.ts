@@ -34,6 +34,7 @@ import type {
   UpdateCheckResult,
   GitUpdateSummary,
   UpdateProgressPayload,
+  ResetAllDataResult,
 } from "../tauri-types";
 
 const isTauriRuntime = () =>
@@ -817,4 +818,15 @@ export async function onUpdateProgress(
     });
   }
   return () => {};
+}
+
+export async function resetAllOperationalData(
+  adminSecret: string
+): Promise<ResetAllDataResult> {
+  if (isTauriRuntime()) {
+    return invoke<ResetAllDataResult>("reset_all_operational_data", {
+      adminSecret,
+    });
+  }
+  throw new Error("حذف جميع البيانات متاح فقط داخل تطبيق سطح المكتب Tauri.");
 }

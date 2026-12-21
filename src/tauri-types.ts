@@ -64,6 +64,7 @@ export interface DailyClosingSummary {
   bankTransferTotal: string;
   bankReceiptsInflow: string;
   cardPaymentsTotal: string;
+  creditSalesInflow?: string;
   totalNonCash: string;
   totalRevenueAllChannels: string;
   status: string;
@@ -556,4 +557,10 @@ export interface AiEngineRunResult extends AiEngineResult {
   pythonBinUsed: string;
   scriptPathUsed: string;
   stderr: string;
+}
+
+export interface ResetAllDataResult {
+  success: boolean;
+  safetyBackupPath: string;
+  message: string;
 }

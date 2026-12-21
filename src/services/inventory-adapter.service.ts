@@ -72,6 +72,38 @@ export interface InventoryPurchaseInvoiceRow {
   createdAt: string;
 }
 
+export interface SupplierCreditSummaryRow {
+  supplierId: number | null;
+  supplierName: string;
+  invoicesCount: number;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  paymentStatus: "unpaid" | "partial" | "paid" | string;
+}
+
+export interface CreditPurchaseInvoiceRow {
+  id: number;
+  invoiceNumber: string;
+  supplierId: number | null;
+  supplierName: string;
+  warehouseName: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  status: "unpaid" | "partial" | "paid" | string;
+  createdAt: string;
+}
+
+export interface CreditPurchaseStatementsRow {
+  totalCreditAmount: string;
+  totalPaidAmount: string;
+  totalRemainingAmount: string;
+  invoicesCount: number;
+  suppliersSummary: SupplierCreditSummaryRow[];
+  invoices: CreditPurchaseInvoiceRow[];
+}
+
 export interface InventoryWorkspaceService {
   fetchWorkspaceData: () => Promise<{
     products: InventoryProductRow[];
@@ -128,6 +160,18 @@ export interface InventoryWorkspaceService {
   conductPeriodicInventory: (
     input: ConductPeriodicInventoryInput
   ) => Promise<unknown>;
+  getCreditPurchaseStatements?: (filter?: {
+    supplierId?: number | null;
+    paymentStatus?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }) => Promise<CreditPurchaseStatementsRow>;
+  payPurchaseInvoice?: (input: {
+    purchaseInvoiceId: number;
+    amount: number;
+    paymentMethod: "cash" | "bank_transfer";
+    notes?: string;
+  }) => Promise<CreditPurchaseInvoiceRow>;
 }
 
 /**
@@ -344,5 +388,32 @@ export const tauriInventoryService: InventoryWorkspaceService = {
       });
     }
     throw new Error("اعتماد الجرد الدوري متاح داخل تطبيق سطح المكتب.");
+  },
+
+  async getCreditPurchaseStatements(filter) {
+    if (isTauriRuntime()) {
+      return invoke<CreditPurchaseStatementsRow>(
+        "inventory_get_credit_purchase_statements",
+        { filter: filter ?? null }
+      );
+    }
+    return {
+      totalCreditAmount: "0.00",
+      totalPaidAmount: "0.00",
+      totalRemainingAmount: "0.00",
+      invoicesCount: 0,
+      suppliersSummary: [],
+      invoices: [],
+    };
+  },
+
+  async payPurchaseInvoice(input) {
+    if (isTauriRuntime()) {
+      return invoke<CreditPurchaseInvoiceRow>(
+        "inventory_pay_purchase_invoice",
+        { input }
+      );
+    }
+    throw new Error("سداد فاتورة الشراء متاح داخل تطبيق سطح المكتب.");
   },
 };

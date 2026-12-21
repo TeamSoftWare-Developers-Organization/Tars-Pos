@@ -5,14 +5,18 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
+  FileSpreadsheet,
   Pencil,
   Plus,
+  Printer,
   Tags,
   Trash2,
   Truck,
   X,
 } from "lucide-react";
 import type {
+  CreditPurchaseInvoiceRow,
+  CreditPurchaseStatementsRow,
   InventoryCategoryRow,
   InventoryProductRow,
   InventoryPurchaseInvoiceRow,
@@ -26,6 +30,7 @@ export type ActiveInventoryTab =
   | "products"
   | "categories"
   | "purchases"
+  | "credit_statements"
   | "suppliers"
   | "periodic";
 
@@ -108,12 +113,27 @@ export function InventoryWorkspacePage({
   const [purchaseProductId, setPurchaseProductId] = useState<number>(
     productsList[0]?.id ?? 0
   );
+  const [purchaseLookup, setPurchaseLookup] = useState("");
+  const [purchaseUnitMode, setPurchaseUnitMode] = useState<"piece" | "box">("piece");
+  const [purchaseUnitsPerBox, setPurchaseUnitsPerBox] = useState("1");
+  const [purchaseBoxSellingPrice, setPurchaseBoxSellingPrice] = useState("");
   const [purchaseQty, setPurchaseQty] = useState("1");
   const [purchaseUnitCost, setPurchaseUnitCost] = useState("0.00");
   const [purchasePaid, setPurchasePaid] = useState("0.00");
   const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<
     InventoryPurchaseInvoiceRow[]
   >([]);
+
+  // كشوفات فواتير الشراء الآجلة
+  const [creditFilterSupplierId, setCreditFilterSupplierId] = useState<number | "all">("all");
+  const [creditFilterStatus, setCreditFilterStatus] = useState<"all" | "unpaid" | "partial" | "paid">("all");
+  const [creditDateFrom, setCreditDateFrom] = useState("");
+  const [creditDateTo, setCreditDateTo] = useState("");
+  const [creditStatements, setCreditStatements] = useState<CreditPurchaseStatementsRow | null>(null);
+  const [payingInvoice, setPayingInvoice] = useState<CreditPurchaseInvoiceRow | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState<"cash" | "bank_transfer">("cash");
+  const [payNotes, setPayNotes] = useState("");
   const [categoriesList, setCategoriesList] = useState<InventoryCategoryRow[]>(
     []
   );
@@ -156,10 +176,62 @@ export function InventoryWorkspacePage({
       const nextProd =
         data.products.find((p) => p.id === purchaseProductId) ?? data.products[0];
       setPurchaseProductId(nextProd.id);
+      const boxVal = Number(nextProd.unitsPerBox);
+      setPurchaseUnitsPerBox(Number.isFinite(boxVal) && boxVal > 0 ? String(boxVal) : "1");
+      setPurchaseBoxSellingPrice(nextProd.boxSellingPrice ?? "");
       setPurchaseUnitCost((prev) =>
-        !prev || Number.parseFloat(prev) === 0 ? nextProd.costPrice : prev
+        !prev || Number.parseFloat(prev) === 0 ? nextProd.costPrice || "0.00" : prev
       );
+    } else {
+      setPurchaseUnitsPerBox("1");
+      setPurchaseBoxSellingPrice("");
     }
+  };
+
+  const loadCreditStatements = async () => {
+    if (!service?.getCreditPurchaseStatements) return;
+    try {
+      const res = await service.getCreditPurchaseStatements({
+        supplierId: creditFilterSupplierId === "all" ? null : creditFilterSupplierId,
+        paymentStatus: creditFilterStatus,
+        dateFrom: creditDateFrom || undefined,
+        dateTo: creditDateTo || undefined,
+      });
+      setCreditStatements(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  React.useEffect(() => {
+    if (subTab === "credit_statements") {
+      loadCreditStatements();
+    }
+  }, [subTab, creditFilterSupplierId, creditFilterStatus, creditDateFrom, creditDateTo]);
+
+  const applySelectedPurchaseProduct = (
+    prod: InventoryProductRow | undefined,
+    qtyOverride?: string
+  ) => {
+    if (!prod) {
+      setPurchaseUnitsPerBox("1");
+      setPurchaseBoxSellingPrice("");
+      return;
+    }
+    setPurchaseProductId(prod.id);
+    const boxNum = Number(prod.unitsPerBox);
+    const safeBox = Number.isFinite(boxNum) && boxNum > 0 ? String(boxNum) : "1";
+    setPurchaseUnitsPerBox(safeBox);
+    setPurchaseBoxSellingPrice(prod.boxSellingPrice ?? "");
+    const safeCost =
+      prod.costPrice && !Number.isNaN(Number(prod.costPrice)) ? prod.costPrice : "0.00";
+    setPurchaseUnitCost(safeCost);
+    const qtyNum = Number.parseFloat(qtyOverride ?? purchaseQty) || 1;
+    if (!purchaseQty) setPurchaseQty("1");
+    const costNum = Number.parseFloat(safeCost) || 0;
+    const factor =
+      purchaseUnitMode === "box" ? Math.max(1, Number.parseFloat(safeBox) || 1) : 1;
+    setPurchasePaid((qtyNum * factor * costNum).toFixed(2));
   };
 
   React.useEffect(() => {
@@ -320,6 +392,13 @@ export function InventoryWorkspacePage({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
+      const rawQty = Number.parseFloat(purchaseQty) || 0;
+      const boxFactor = Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1);
+      const effectiveQty = purchaseUnitMode === "box" ? rawQty * boxFactor : rawQty;
+      const rawCost = Number.parseFloat(purchaseUnitCost) || 0;
+      const effectiveUnitCost =
+        purchaseUnitMode === "box" && boxFactor > 1 ? rawCost / boxFactor : rawCost;
+
       await service.createPurchaseInvoice({
         invoiceNumber: purchaseInvNo.trim() || `PINV-${Date.now()}`,
         supplierId: purchaseSupplierId ? Number(purchaseSupplierId) : undefined,
@@ -328,17 +407,21 @@ export function InventoryWorkspacePage({
         items: [
           {
             productId: purchaseProductId,
-            quantity: Number.parseFloat(purchaseQty) || 0,
-            unitCost: Number.parseFloat(purchaseUnitCost) || 0,
+            quantity: effectiveQty,
+            unitCost: effectiveUnitCost,
           },
         ],
       });
       await reloadData();
       setPurchaseInvNo("");
+      setPurchaseLookup("");
       setPurchaseSupplierId("");
-      setPurchaseQty("");
-      setPurchaseUnitCost("");
-      setPurchasePaid("");
+      setPurchaseUnitMode("piece");
+      setPurchaseUnitsPerBox("1");
+      setPurchaseBoxSellingPrice("");
+      setPurchaseQty("1");
+      setPurchaseUnitCost("0.00");
+      setPurchasePaid("0.00");
       if (onDataChanged) await onDataChanged();
       setStatusMsg("تم تسجيل فاتورة المشتريات وتحديث رصيد المخزن والجرد المستمر بنجاح.");
     } catch (err) {
@@ -434,6 +517,7 @@ export function InventoryWorkspacePage({
             ["products", "الأصناف", Boxes],
             ["categories", "التصنيفات", Tags],
             ["purchases", "فواتير المشتريات", FilePlus2],
+            ["credit_statements", "كشوفات الشراء الآجلة", FileSpreadsheet],
             ["suppliers", "الموردون", Truck],
             ["periodic", "الجرد الدوري والفروقات", ClipboardCheck],
           ] as const
@@ -739,6 +823,25 @@ export function InventoryWorkspacePage({
               onChange={(e) => setPurchaseInvNo(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            <input
+              placeholder="بحث باركود / SKU لتعبئة الصنف والصندوق..."
+              value={purchaseLookup}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPurchaseLookup(val);
+                const q = val.trim().toLowerCase();
+                if (!q) return;
+                const matched = productsList.find(
+                  (p) =>
+                    p.sku.toLowerCase() === q ||
+                    (p.barcode && p.barcode.toLowerCase() === q)
+                );
+                if (matched) {
+                  applySelectedPurchaseProduct(matched);
+                }
+              }}
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
             <select
               value={purchaseSupplierId}
               onChange={(e) =>
@@ -768,15 +871,8 @@ export function InventoryWorkspacePage({
               value={purchaseProductId}
               onChange={(e) => {
                 const nextId = Number(e.target.value);
-                setPurchaseProductId(nextId);
                 const selectedProd = productsList.find((p) => p.id === nextId);
-                if (selectedProd) {
-                  setPurchaseUnitCost(selectedProd.costPrice);
-                  const qtyNum = Number.parseFloat(purchaseQty) || 1;
-                  const costNum = Number.parseFloat(selectedProd.costPrice) || 0;
-                  if (!purchaseQty) setPurchaseQty("1");
-                  setPurchasePaid((qtyNum * costNum).toFixed(2));
-                }
+                applySelectedPurchaseProduct(selectedProd);
               }}
               className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             >
@@ -786,20 +882,68 @@ export function InventoryWorkspacePage({
                 </option>
               ))}
             </select>
+            <div className="flex items-center gap-2">
+              <select
+                value={purchaseUnitMode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as "piece" | "box";
+                  setPurchaseUnitMode(nextMode);
+                  const qtyNum = Number.parseFloat(purchaseQty) || 0;
+                  const costNum = Number.parseFloat(purchaseUnitCost) || 0;
+                  const factor =
+                    nextMode === "box"
+                      ? Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1)
+                      : 1;
+                  setPurchasePaid((qtyNum * factor * costNum).toFixed(2));
+                }}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="piece">قطعة</option>
+                <option value="box">صندوق (Box)</option>
+              </select>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                placeholder="معامل الصندوق (box)"
+                value={purchaseUnitsPerBox}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPurchaseUnitsPerBox(val);
+                  if (purchaseUnitMode === "box") {
+                    const qtyNum = Number.parseFloat(purchaseQty) || 0;
+                    const costNum = Number.parseFloat(purchaseUnitCost) || 0;
+                    const factor = Math.max(1, Number.parseFloat(val) || 1);
+                    setPurchasePaid((qtyNum * factor * costNum).toFixed(2));
+                  }
+                }}
+                title="معامل الصندوق (يتعبأ تلقائياً من الصنف ويمكن تعديله)"
+                className="w-28 rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
             <input
               type="number"
               step="0.1"
-              placeholder="الكمية المورّدة"
+              placeholder={purchaseUnitMode === "box" ? "عدد الصناديق المورّدة" : "الكمية المورّدة"}
               value={purchaseQty}
               onChange={(e) => {
                 const val = e.target.value;
                 setPurchaseQty(val);
                 const qtyNum = Number.parseFloat(val) || 0;
                 const costNum = Number.parseFloat(purchaseUnitCost) || 0;
-                setPurchasePaid((qtyNum * costNum).toFixed(2));
+                const factor =
+                  purchaseUnitMode === "box"
+                    ? Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1)
+                    : 1;
+                setPurchasePaid((qtyNum * factor * costNum).toFixed(2));
               }}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            {purchaseBoxSellingPrice && (
+              <div className="flex items-center rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">
+                سعر بيع الصندوق المسجل: {purchaseBoxSellingPrice} د.ل
+              </div>
+            )}
             <input
               type="number"
               step="0.01"
@@ -927,6 +1071,290 @@ export function InventoryWorkspacePage({
               </table>
             )}
           </div>
+        </div>
+      )}
+
+      {/* 2b. قسم كشوفات فواتير الشراء الآجلة */}
+      {subTab === "credit_statements" && (
+        <div className="space-y-5">
+          {/* بطاقات الملخص */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-bold text-slate-500">إجمالي فواتير الشراء الآجلة</p>
+              <p className="mt-1 font-mono text-xl font-black text-slate-900 dark:text-white">
+                {creditStatements?.totalCreditAmount ?? "0.00"} د.ل
+              </p>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-sm dark:border-emerald-900 dark:bg-emerald-950/30">
+              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">إجمالي المسدد للموردين</p>
+              <p className="mt-1 font-mono text-xl font-black text-emerald-700 dark:text-emerald-300">
+                {creditStatements?.totalPaidAmount ?? "0.00"} د.ل
+              </p>
+            </div>
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/70 p-4 shadow-sm dark:border-purple-900 dark:bg-purple-950/30">
+              <p className="text-xs font-bold text-purple-700 dark:text-purple-300">المتبقي المستحق</p>
+              <p className="mt-1 font-mono text-xl font-black text-purple-700 dark:text-purple-300">
+                {creditStatements?.totalRemainingAmount ?? "0.00"} د.ل
+              </p>
+            </div>
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-sm dark:border-amber-900 dark:bg-amber-950/30">
+              <p className="text-xs font-bold text-amber-700 dark:text-amber-300">عدد الفواتير</p>
+              <p className="mt-1 font-mono text-xl font-black text-amber-700 dark:text-amber-300">
+                {creditStatements?.invoicesCount ?? 0}
+              </p>
+            </div>
+          </div>
+
+          {/* الفلاتر وزر الطباعة */}
+          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-5 dark:border-slate-800 dark:bg-slate-900">
+            <select
+              value={creditFilterSupplierId}
+              onChange={(e) =>
+                setCreditFilterSupplierId(e.target.value === "all" ? "all" : Number(e.target.value))
+              }
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">كل الموردين</option>
+              {suppliersList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={creditFilterStatus}
+              onChange={(e) =>
+                setCreditFilterStatus(e.target.value as "all" | "unpaid" | "partial" | "paid")
+              }
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">كل حالات السداد</option>
+              <option value="unpaid">غير مسددة</option>
+              <option value="partial">مسددة جزئياً</option>
+              <option value="paid">مسددة بالكامل</option>
+            </select>
+            <input
+              type="date"
+              value={creditDateFrom}
+              onChange={(e) => setCreditDateFrom(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="date"
+              value={creditDateTo}
+              onChange={(e) => setCreditDateTo(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-bold text-white hover:bg-sky-700"
+            >
+              <Printer className="h-4 w-4" />
+              <span>طباعة الكشف</span>
+            </button>
+          </div>
+
+          {/* ملخص حسابات الموردين */}
+          {creditStatements && creditStatements.suppliersSummary.length > 0 && (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-3 text-base font-extrabold">ملخص المديونية حسب المورد</h3>
+              <table className="w-full text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
+                    <th className="py-2">المورد</th>
+                    <th className="py-2 text-center">عدد الفواتير</th>
+                    <th className="py-2 text-center">إجمالي الآجل</th>
+                    <th className="py-2 text-center">المسدد</th>
+                    <th className="py-2 text-center">المتبقي</th>
+                    <th className="py-2 text-center">الحالة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {creditStatements.suppliersSummary.map((sup, idx) => (
+                    <tr key={`${sup.supplierId ?? "g"}-${idx}`}>
+                      <td className="py-2.5 font-bold">{sup.supplierName}</td>
+                      <td className="py-2.5 text-center font-mono">{sup.invoicesCount}</td>
+                      <td className="py-2.5 text-center font-mono">{sup.totalAmount} د.ل</td>
+                      <td className="py-2.5 text-center font-mono text-emerald-700 dark:text-emerald-400">
+                        {sup.paidAmount} د.ل
+                      </td>
+                      <td className="py-2.5 text-center font-mono font-bold text-purple-700 dark:text-purple-400">
+                        {sup.remainingAmount} د.ل
+                      </td>
+                      <td className="py-2.5 text-center">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold dark:bg-slate-800">
+                          {sup.paymentStatus === "paid"
+                            ? "مسددة"
+                            : sup.paymentStatus === "partial"
+                            ? "جزئية"
+                            : "غير مسددة"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* جدول فواتير الشراء الآجلة التفصيلي */}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="mb-3 text-base font-extrabold">
+              تفاصيل فواتير الشراء الآجلة ({creditStatements?.invoices.length ?? 0})
+            </h3>
+            {!creditStatements || creditStatements.invoices.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                لا توجد فواتير شراء آجلة مطابقة للفلتر المحدد.
+              </div>
+            ) : (
+              <table className="w-full min-w-[820px] text-right text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
+                    <th className="py-2">رقم الفاتورة</th>
+                    <th className="py-2">التاريخ</th>
+                    <th className="py-2">المورد</th>
+                    <th className="py-2 text-center">الإجمالي</th>
+                    <th className="py-2 text-center">المدفوع</th>
+                    <th className="py-2 text-center">المتبقي</th>
+                    <th className="py-2 text-center">الحالة</th>
+                    <th className="py-2 text-center">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {creditStatements.invoices.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="py-2.5 font-mono text-xs font-bold">{inv.invoiceNumber}</td>
+                      <td className="py-2.5 font-mono text-xs text-slate-500">
+                        {inv.createdAt.slice(0, 10)}
+                      </td>
+                      <td className="py-2.5 font-semibold">{inv.supplierName}</td>
+                      <td className="py-2.5 text-center font-mono">{inv.totalAmount} د.ل</td>
+                      <td className="py-2.5 text-center font-mono text-emerald-700 dark:text-emerald-400">
+                        {inv.paidAmount} د.ل
+                      </td>
+                      <td className="py-2.5 text-center font-mono font-bold text-purple-700 dark:text-purple-400">
+                        {inv.remainingAmount} د.ل
+                      </td>
+                      <td className="py-2.5 text-center">
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            inv.status === "paid"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : inv.status === "partial"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                              : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                          }`}
+                        >
+                          {inv.status === "paid"
+                            ? "مسددة"
+                            : inv.status === "partial"
+                            ? "جزئية"
+                            : "غير مسددة"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-center">
+                        {Number(inv.remainingAmount) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayingInvoice(inv);
+                              setPayAmount(inv.remainingAmount);
+                              setPayMethod("cash");
+                              setPayNotes("");
+                            }}
+                            className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            تسجيل سداد
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* نافذة تسجيل سداد فاتورة شراء آجلة */}
+      {payingInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!service?.payPurchaseInvoice) return;
+              setBusy(true);
+              setErrorMsg(null);
+              try {
+                await service.payPurchaseInvoice({
+                  purchaseInvoiceId: payingInvoice.id,
+                  amount: Number.parseFloat(payAmount) || 0,
+                  paymentMethod: payMethod,
+                  notes: payNotes || undefined,
+                });
+                setPayingInvoice(null);
+                await loadCreditStatements();
+                await reloadData();
+                setStatusMsg("تم تسجيل دفعة السداد للمورد وتحديث الخزينة بنجاح.");
+              } catch (err) {
+                setErrorMsg(err instanceof Error ? err.message : String(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <h3 className="text-lg font-extrabold">
+              سداد فاتورة شراء: {payingInvoice.invoiceNumber}
+            </h3>
+            <p className="text-xs text-slate-500">
+              المورد: <strong>{payingInvoice.supplierName}</strong> • المتبقي:{" "}
+              <strong className="font-mono text-purple-700">{payingInvoice.remainingAmount} د.ل</strong>
+            </p>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={payingInvoice.remainingAmount}
+              required
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+              placeholder="مبلغ السداد"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <select
+              value={payMethod}
+              onChange={(e) => setPayMethod(e.target.value as "cash" | "bank_transfer")}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="cash">كاش (من خزينة الكاش)</option>
+              <option value="bank_transfer">تحويل بنكي (من حساب البنك)</option>
+            </select>
+            <input
+              placeholder="ملاحظات السداد (اختياري)"
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPayingInvoice(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold dark:border-slate-700"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white hover:bg-emerald-700"
+              >
+                {busy ? "جاري السداد..." : "تأكيد السداد"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

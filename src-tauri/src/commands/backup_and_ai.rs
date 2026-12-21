@@ -599,3 +599,144 @@ pub async fn get_backup_logs_db() -> Result<Vec<BackupLogDto>, String> {
         })
         .collect())
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetAllDataResult {
+    pub success: bool,
+    pub safety_backup_path: String,
+    pub message: String,
+}
+
+static RESET_LOCKOUT: std::sync::OnceLock<std::sync::Mutex<(u32, Option<i64>)>> =
+    std::sync::OnceLock::new();
+
+pub async fn reset_all_operational_data_db(
+    admin_secret: String,
+) -> Result<ResetAllDataResult, String> {
+    let secret = admin_secret.trim().to_string();
+    if secret.is_empty() {
+        return Err("يرجى إدخال رمز / كلمة مرور الأدمن للمتابعة.".to_string());
+    }
+
+    let now_ts = chrono::Utc::now().timestamp();
+    let lock = RESET_LOCKOUT.get_or_init(|| std::sync::Mutex::new((0, None)));
+    {
+        let guard = lock.lock().map_err(|_| "تعذر فحص حالة القفل.".to_string())?;
+        if let Some(until) = guard.1 {
+            if now_ts < until {
+                let remaining = until - now_ts;
+                return Err(format!(
+                    "تم قفل عملية المسح مؤقتاً بسبب تكرار المحاولات الخاطئة. الرجاء الانتظار {} ثانية.",
+                    remaining
+                ));
+            }
+        }
+    }
+
+    let mut client = crate::db::connect_db().await?;
+    let admin_rows = client
+        .query(
+            "SELECT id, password_hash FROM users WHERE role = 'admin' AND is_active = true",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("فشل التحقق من حساب الأدمن: {}", e))?;
+
+    let mut verified = false;
+    for row in admin_rows {
+        let hash: String = row.get(1);
+        if crate::commands::auth::verify_password_impl(&secret, &hash).unwrap_or(false) {
+            verified = true;
+            break;
+        }
+    }
+
+    if !verified {
+        let mut guard = lock.lock().map_err(|_| "تعذر تحديث عداد المحاولات.".to_string())?;
+        guard.0 += 1;
+        if guard.0 >= 5 {
+            guard.1 = Some(now_ts + 60);
+            guard.0 = 0;
+            return Err(
+                "تم إدخال رمز الأدمن بشكل خاطئ 5 مرات. تم قفل العملية لمدة 60 ثانية.".to_string(),
+            );
+        }
+        let left = 5 - guard.0;
+        return Err(format!(
+            "رمز الأدمن غير صحيح. المحاولات المتبقية قبل القفل المؤقت: {}.",
+            left
+        ));
+    }
+
+    if let Ok(mut guard) = lock.lock() {
+        *guard = (0, None);
+    }
+
+    // 1. أخذ نسخة احتياطية تلقائية قبل المسح كإجراء أمان
+    let backup = run_database_backup()
+        .await
+        .map_err(|e| format!("تعذر أخذ النسخة الاحتياطية التلقائية قبل المسح (تم إلغاء الحذف للأمان): {}", e))?;
+
+    // 2. مسح الجداول التشغيلية داخل معاملة ACID مع الحفاظ على المستخدمين والإعدادات والترخيص
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة مسح البيانات: {}", e))?;
+
+    let truncate_sql = "
+        TRUNCATE TABLE
+            journal_lines,
+            journal_entries,
+            sales_return_items,
+            sales_returns,
+            purchase_return_items,
+            purchase_returns,
+            sales_invoice_payments,
+            sales_invoice_items,
+            sales_invoices,
+            customer_receipts,
+            purchase_invoice_items,
+            purchase_invoices,
+            periodic_inventory_items,
+            periodic_inventories,
+            stock_movements,
+            warehouse_stock,
+            damaged_inventory,
+            transport_expenses,
+            treasury_transactions,
+            daily_closings,
+            products,
+            categories,
+            suppliers,
+            customers
+        RESTART IDENTITY CASCADE;
+    ";
+
+    tx.batch_execute(truncate_sql)
+        .await
+        .map_err(|e| format!("فشل مسح البيانات التشغيلية: {}", e))?;
+
+    let _ = tx
+        .execute("UPDATE treasury_accounts SET balance = 0.00, updated_at = NOW()", &[])
+        .await;
+    let _ = tx
+        .execute(
+            "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S' AND relname = 'sales_invoice_seq') THEN PERFORM setval('sales_invoice_seq', 1, false); END IF; END $$;",
+            &[],
+        )
+        .await;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("فشل اعتماد معاملة مسح البيانات: {}", e))?;
+
+    Ok(ResetAllDataResult {
+        success: true,
+        safety_backup_path: backup.file_path.clone(),
+        message: format!(
+            "تم مسح جميع البيانات التشغيلية بنجاح بعد حفظ نسخة أمان تلقائية في: {}",
+            backup.file_path
+        ),
+    })
+}

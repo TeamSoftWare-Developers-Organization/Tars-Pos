@@ -15,8 +15,9 @@ use commands::backup::{
 };
 use commands::backup_and_ai::{
     delete_backup_profile_db, get_backup_logs_db, invoke_python_ai_engine,
-    list_backup_profiles_db, run_database_backup, run_profile_backup_db, save_backup_profile_db,
-    AiEngineResult, BackupLogDto, BackupProfileDto, BackupResult, SaveBackupProfileRequest,
+    list_backup_profiles_db, reset_all_operational_data_db, restore_database_backup_file,
+    run_database_backup, run_profile_backup_db, save_backup_profile_db, AiEngineResult,
+    BackupLogDto, BackupProfileDto, BackupResult, ResetAllDataResult, SaveBackupProfileRequest,
 };
 use commands::daily_closing::{
     calculate_daily_closing_db, get_active_daily_closing_snapshot_db,
@@ -26,9 +27,12 @@ use commands::inventory::{
     inventory_conduct_periodic_count_db, inventory_create_category_db, inventory_create_product_db,
     inventory_create_purchase_invoice_db, inventory_create_supplier_db,
     inventory_delete_category_db, inventory_delete_product_db, inventory_fetch_workspace_data_db,
+    inventory_get_credit_purchase_statements_db, inventory_pay_purchase_invoice_db,
     inventory_update_product_db, ConductPeriodicInventoryInput, CreateCategoryInput,
-    CreateProductInput, CreatePurchaseInvoiceInput, CreateSupplierInput, InventoryCategoryDto,
-    InventoryProductDto, InventorySupplierDto, InventoryWorkspaceDataDto, UpdateProductInput,
+    CreateProductInput, CreatePurchaseInvoiceInput, CreateSupplierInput, CreditPurchaseFilterInput,
+    CreditPurchaseInvoiceDto, CreditPurchaseStatementsDto, InventoryCategoryDto,
+    InventoryProductDto, InventorySupplierDto, InventoryWorkspaceDataDto, PayPurchaseInvoiceInput,
+    UpdateProductInput,
 };
 use commands::invoice_audit::{verify_invoice_with_db, InvoiceAuditReport, InvoiceAuditRequest};
 use commands::operations::{
@@ -374,6 +378,20 @@ pub async fn reset_all_system_data(admin_password: String) -> Result<SystemReset
     reset_all_system_data_db(admin_password).await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_get_credit_purchase_statements(
+    filter: Option<CreditPurchaseFilterInput>,
+) -> Result<CreditPurchaseStatementsDto, String> {
+    inventory_get_credit_purchase_statements_db(filter).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_pay_purchase_invoice(
+    input: PayPurchaseInvoiceInput,
+) -> Result<CreditPurchaseInvoiceDto, String> {
+    inventory_pay_purchase_invoice_db(input).await
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
@@ -414,6 +432,13 @@ pub async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(not(feature = "desktop"))]
 pub async fn restart_app() -> Result<(), String> {
     Err("إعادة التشغيل متاحة فقط داخل تطبيق سطح المكتب Tauri.".to_string())
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn reset_all_operational_data(
+    admin_secret: String,
+) -> Result<ResetAllDataResult, String> {
+    reset_all_operational_data_db(admin_secret).await
 }
 
 } // mod tauri_commands
@@ -526,10 +551,13 @@ pub fn run() {
             tauri_commands::inventory_create_category,
             tauri_commands::inventory_delete_category,
             tauri_commands::reset_all_system_data,
+            tauri_commands::inventory_get_credit_purchase_statements,
+            tauri_commands::inventory_pay_purchase_invoice,
             tauri_commands::check_for_updates,
             tauri_commands::check_git_updates,
             tauri_commands::download_and_install_update,
             tauri_commands::restart_app,
+            tauri_commands::reset_all_operational_data,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])

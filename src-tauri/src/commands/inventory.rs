@@ -937,3 +937,347 @@ pub async fn inventory_delete_category_db(category_id: i32) -> Result<bool, Stri
         .map_err(|e| format!("فشل حذف التصنيف: {}", e))?;
     Ok(affected > 0)
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupplierCreditSummaryDto {
+    pub supplier_id: Option<i32>,
+    pub supplier_name: String,
+    pub invoices_count: i64,
+    pub total_amount: String,
+    pub paid_amount: String,
+    pub remaining_amount: String,
+    pub payment_status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditPurchaseInvoiceDto {
+    pub id: i32,
+    pub invoice_number: String,
+    pub supplier_id: Option<i32>,
+    pub supplier_name: String,
+    pub warehouse_name: String,
+    pub total_amount: String,
+    pub paid_amount: String,
+    pub remaining_amount: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditPurchaseStatementsDto {
+    pub total_credit_amount: String,
+    pub total_paid_amount: String,
+    pub total_remaining_amount: String,
+    pub invoices_count: usize,
+    pub suppliers_summary: Vec<SupplierCreditSummaryDto>,
+    pub invoices: Vec<CreditPurchaseInvoiceDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditPurchaseFilterInput {
+    pub supplier_id: Option<i32>,
+    pub payment_status: Option<String>, // "all" | "unpaid" | "partial" | "paid"
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayPurchaseInvoiceInput {
+    pub purchase_invoice_id: i32,
+    pub amount: f64,
+    pub payment_method: String, // "cash" | "bank_transfer"
+    pub notes: Option<String>,
+}
+
+pub async fn inventory_get_credit_purchase_statements_db(
+    filter: Option<CreditPurchaseFilterInput>,
+) -> Result<CreditPurchaseStatementsDto, String> {
+    let client = connect_db().await?;
+    let f = filter.unwrap_or(CreditPurchaseFilterInput {
+        supplier_id: None,
+        payment_status: None,
+        date_from: None,
+        date_to: None,
+    });
+
+    let status_filter = f
+        .payment_status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_string);
+    let date_from = f
+        .date_from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let date_to = f
+        .date_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let rows = client
+        .query(
+            "SELECT pi.id,
+                    pi.invoice_number,
+                    pi.supplier_id,
+                    COALESCE(s.name, 'مورد عام') AS supplier_name,
+                    COALESCE(w.name, 'المخزن الرئيسي') AS warehouse_name,
+                    pi.total_amount::text,
+                    pi.paid_amount::text,
+                    pi.remaining_amount::text,
+                    pi.status::text,
+                    pi.created_at::text
+             FROM purchase_invoices pi
+             LEFT JOIN suppliers s ON s.id = pi.supplier_id
+             LEFT JOIN warehouses w ON w.id = pi.warehouse_id
+             WHERE (pi.status::text IN ('credit', 'partial') OR pi.remaining_amount > 0 OR (pi.supplier_id IS NOT NULL AND pi.status::text = 'paid'))
+               AND ($1::int IS NULL OR pi.supplier_id = $1)
+               AND ($2::text IS NULL OR (
+                    ($2 = 'unpaid' AND pi.paid_amount = 0 AND pi.remaining_amount > 0) OR
+                    ($2 = 'partial' AND pi.paid_amount > 0 AND pi.remaining_amount > 0) OR
+                    ($2 = 'paid' AND pi.remaining_amount <= 0)
+               ))
+               AND ($3::text IS NULL OR pi.created_at::date >= $3::date)
+               AND ($4::text IS NULL OR pi.created_at::date <= $4::date)
+             ORDER BY pi.id DESC",
+            &[&f.supplier_id, &status_filter, &date_from, &date_to],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب كشوفات فواتير الشراء الآجلة: {}", e))?;
+
+    let mut total_credit = Decimal::ZERO;
+    let mut total_paid = Decimal::ZERO;
+    let mut total_remaining = Decimal::ZERO;
+    let mut invoices = Vec::with_capacity(rows.len());
+    let mut supplier_map: std::collections::BTreeMap<(Option<i32>, String), (i64, Decimal, Decimal, Decimal)> =
+        std::collections::BTreeMap::new();
+
+    for r in rows {
+        let supplier_id: Option<i32> = r.get(2);
+        let supplier_name: String = r.get(3);
+        let tot_str: String = r.get(5);
+        let paid_str: String = r.get(6);
+        let rem_str: String = r.get(7);
+
+        let tot = parse_decimal_or_zero(&tot_str);
+        let paid = parse_decimal_or_zero(&paid_str);
+        let rem = parse_decimal_or_zero(&rem_str);
+
+        total_credit += tot;
+        total_paid += paid;
+        total_remaining += rem;
+
+        let entry = supplier_map
+            .entry((supplier_id, supplier_name.clone()))
+            .or_insert((0, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+        entry.0 += 1;
+        entry.1 += tot;
+        entry.2 += paid;
+        entry.3 += rem;
+
+        let computed_status = if rem <= Decimal::ZERO {
+            "paid".to_string()
+        } else if paid > Decimal::ZERO {
+            "partial".to_string()
+        } else {
+            "unpaid".to_string()
+        };
+
+        invoices.push(CreditPurchaseInvoiceDto {
+            id: r.get(0),
+            invoice_number: r.get(1),
+            supplier_id,
+            supplier_name,
+            warehouse_name: r.get(4),
+            total_amount: tot.round_dp(2).to_string(),
+            paid_amount: paid.round_dp(2).to_string(),
+            remaining_amount: rem.round_dp(2).to_string(),
+            status: computed_status,
+            created_at: r.get(9),
+        });
+    }
+
+    let suppliers_summary = supplier_map
+        .into_iter()
+        .map(|((supplier_id, supplier_name), (count, tot, paid, rem))| {
+            let p_status = if rem <= Decimal::ZERO {
+                "paid"
+            } else if paid > Decimal::ZERO {
+                "partial"
+            } else {
+                "unpaid"
+            };
+            SupplierCreditSummaryDto {
+                supplier_id,
+                supplier_name,
+                invoices_count: count,
+                total_amount: tot.round_dp(2).to_string(),
+                paid_amount: paid.round_dp(2).to_string(),
+                remaining_amount: rem.round_dp(2).to_string(),
+                payment_status: p_status.to_string(),
+            }
+        })
+        .collect();
+
+    Ok(CreditPurchaseStatementsDto {
+        total_credit_amount: total_credit.round_dp(2).to_string(),
+        total_paid_amount: total_paid.round_dp(2).to_string(),
+        total_remaining_amount: total_remaining.round_dp(2).to_string(),
+        invoices_count: invoices.len(),
+        suppliers_summary,
+        invoices,
+    })
+}
+
+pub async fn inventory_pay_purchase_invoice_db(
+    input: PayPurchaseInvoiceInput,
+) -> Result<CreditPurchaseInvoiceDto, String> {
+    if input.amount <= 0.0 || !input.amount.is_finite() {
+        return Err("يجب إدخال مبلغ سداد أكبر من صفر.".to_string());
+    }
+    let pay_dec = Decimal::from_f64_retain(input.amount)
+        .ok_or_else(|| "مبلغ السداد غير صالح.".to_string())?
+        .round_dp(2);
+
+    let method = if input.payment_method.trim() == "bank_transfer" {
+        "bank_transfer"
+    } else {
+        "cash"
+    };
+
+    let mut client = connect_db().await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("تعذر بدء معاملة سداد المورد: {}", e))?;
+
+    let inv_row = tx
+        .query_opt(
+            "SELECT pi.id, pi.invoice_number, pi.supplier_id, COALESCE(s.name, 'مورد عام'),
+                    COALESCE(w.name, 'المخزن الرئيسي'), pi.total_amount::text,
+                    pi.paid_amount::text, pi.remaining_amount::text, pi.created_at::text
+             FROM purchase_invoices pi
+             LEFT JOIN suppliers s ON s.id = pi.supplier_id
+             LEFT JOIN warehouses w ON w.id = pi.warehouse_id
+             WHERE pi.id = $1 FOR UPDATE OF pi",
+            &[&input.purchase_invoice_id],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب فاتورة الشراء: {}", e))?
+        .ok_or_else(|| "لم يتم العثور على فاتورة الشراء المطلوبة.".to_string())?;
+
+    let invoice_number: String = inv_row.get(1);
+    let supplier_id: Option<i32> = inv_row.get(2);
+    let supplier_name: String = inv_row.get(3);
+    let warehouse_name: String = inv_row.get(4);
+    let tot_dec = parse_decimal_or_zero(&inv_row.get::<_, String>(5));
+    let paid_dec = parse_decimal_or_zero(&inv_row.get::<_, String>(6));
+    let rem_dec = parse_decimal_or_zero(&inv_row.get::<_, String>(7));
+    let created_at: String = inv_row.get(8);
+
+    if pay_dec > rem_dec {
+        return Err(format!(
+            "مبلغ السداد ({}) يتجاوز المتبقي المستحق ({}).",
+            pay_dec, rem_dec
+        ));
+    }
+
+    let new_paid = (paid_dec + pay_dec).round_dp(2);
+    let new_rem = (rem_dec - pay_dec).max(Decimal::ZERO).round_dp(2);
+    let new_db_status = if new_rem <= Decimal::ZERO {
+        "paid"
+    } else {
+        "partial"
+    };
+
+    tx.execute(
+        "UPDATE purchase_invoices
+         SET paid_amount = $2, remaining_amount = $3, status = $4::text::invoice_status
+         WHERE id = $1",
+        &[&input.purchase_invoice_id, &new_paid, &new_rem, &new_db_status],
+    )
+    .await
+    .map_err(|e| format!("فشل تحديث فاتورة الشراء: {}", e))?;
+
+    if let Some(sid) = supplier_id {
+        tx.execute(
+            "UPDATE suppliers
+             SET current_balance = GREATEST(0, current_balance - $2), updated_at = NOW()
+             WHERE id = $1",
+            &[&sid, &pay_dec],
+        )
+        .await
+        .map_err(|e| format!("فشل تحديث رصيد المورد: {}", e))?;
+    }
+
+    let acc_code = if method == "bank_transfer" {
+        "MAIN_BANK"
+    } else {
+        "MAIN_CASH"
+    };
+    if let Some(ta_row) = tx
+        .query_opt(
+            "SELECT id, balance::text FROM treasury_accounts WHERE code = $1 FOR UPDATE",
+            &[&acc_code],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب الخزينة: {}", e))?
+    {
+        let ta_id: i32 = ta_row.get(0);
+        let cur_bal = parse_decimal_or_zero(&ta_row.get::<_, String>(1));
+        let next_bal = (cur_bal - pay_dec).round_dp(2);
+        tx.execute(
+            "UPDATE treasury_accounts SET balance = $2, updated_at = NOW() WHERE id = $1",
+            &[&ta_id, &next_bal],
+        )
+        .await
+        .map_err(|e| format!("فشل تحديث رصيد الخزينة: {}", e))?;
+
+        let desc = input
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|n| format!("سداد فاتورة شراء {} ({})", invoice_number, n))
+            .unwrap_or_else(|| format!("سداد فاتورة شراء آجلة {}", invoice_number));
+
+        tx.execute(
+            "INSERT INTO treasury_transactions
+             (treasury_account_id, tx_type, category, amount, balance_after, reference_type, reference_id, description)
+             VALUES ($1, 'outflow'::treasury_tx_type, 'supplier_payment', $2, $3, 'purchase_invoice', $4, $5)",
+            &[&ta_id, &pay_dec, &next_bal, &input.purchase_invoice_id, &desc],
+        )
+        .await
+        .map_err(|e| format!("فشل تسجيل حركة الخزينة: {}", e))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("تعذر تثبيت سداد فاتورة الشراء: {}", e))?;
+
+    Ok(CreditPurchaseInvoiceDto {
+        id: input.purchase_invoice_id,
+        invoice_number,
+        supplier_id,
+        supplier_name,
+        warehouse_name,
+        total_amount: tot_dec.round_dp(2).to_string(),
+        paid_amount: new_paid.to_string(),
+        remaining_amount: new_rem.to_string(),
+        status: if new_rem <= Decimal::ZERO {
+            "paid".to_string()
+        } else {
+            "partial".to_string()
+        },
+        created_at,
+    })
+}
