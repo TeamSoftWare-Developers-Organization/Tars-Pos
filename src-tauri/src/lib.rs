@@ -400,13 +400,20 @@ pub fn run() {
                 guard.clone()
             };
 
-            if let Ok(started) = start_embedded_postgres(&cfg_clone) {
-                if started {
-                    let state = app.state::<PgRuntimeState>();
-                    let mut guard = state.config.lock().unwrap();
-                    guard.started_by_app = true;
+            match start_embedded_postgres(&cfg_clone) {
+                Ok(started) => {
+                    if started {
+                        let state = app.state::<PgRuntimeState>();
+                        let mut guard = state.config.lock().unwrap();
+                        guard.started_by_app = true;
+                    }
+                    if let Err(err) = ensure_database_and_migrations(&cfg_clone, res_dir.as_deref()) {
+                        embedded_pg::set_last_pg_diagnostic(err);
+                    }
                 }
-                let _ = ensure_database_and_migrations(&cfg_clone, res_dir.as_deref());
+                Err(err) => {
+                    embedded_pg::set_last_pg_diagnostic(err);
+                }
             }
             if std::env::var("DATABASE_URL").is_err() {
                 std::env::set_var(

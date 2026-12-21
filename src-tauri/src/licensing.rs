@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 // استبدل هذا النص بالمفتاح العام الناتج من أداة التوليد الخاصة بك (32 بايت Base64)
-const EMBEDDED_PUBLIC_KEY_B64: &str = "pP5p2cZ0b8qQN23dSxIfXAkvpNnjtUOI0u/i/Bp6sn0=";
+const EMBEDDED_PUBLIC_KEY_B64: &str = "o/50m5daKtnZwU5Qta4/h7xJb7qsdNdahfzB/isfTxA=";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LicensePayload {
@@ -459,5 +459,17 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    #[test]
+    fn verify_issued_license_matches_embedded_public_key() {
+        let json = r#"{"payload":{"hardware_id":"TARS-A2E6-2522-3519","customer_name":"Customer","edition":"PRO-OFFLINE","expires_at_unix":null},"signature_b64":"oVjPoeexwJB2gmqRoO2Uxj4Cn1b2En+r5izYuVqyLj0jbXUL86ksrL2ISm4q2cYgBiqzpRSz3CzSYsOtSstQCA=="}"#;
+        let status = verify_license_content_with_key(
+            json,
+            EMBEDDED_PUBLIC_KEY_B64,
+            "TARS-A2E6-2522-3519",
+        );
+        assert!(status.is_valid, "Expected valid license, got: {}", status.message);
+        assert_eq!(status.customer_name.as_deref(), Some("Customer"));
     }
 }

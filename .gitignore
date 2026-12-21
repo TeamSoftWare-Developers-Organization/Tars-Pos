@@ -31,3 +31,7 @@ issued_licenses/
 *.sql.gz
 pg-runtime/
 TarsPOS/
+
+ai-engine/build/
+ai-engine/dist/
+ai-engine/*.spec

@@ -182,7 +182,7 @@ fn ensure_pg_data_initialized(cfg: &EmbeddedPgConfig) -> Result<(), String> {
         .arg("-D")
         .arg(&cfg.data_dir)
         .arg("-U")
-        .arg("tars_user")
+        .arg("postgres")
         .arg("-E")
         .arg("UTF8")
         .arg("--locale=C")
@@ -200,69 +200,127 @@ fn ensure_pg_data_initialized(cfg: &EmbeddedPgConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// إنشاء قاعدة البيانات tars_pos_db وتطبيق ملفات الهجرة SQL تلقائياً إن لم تكن موجودة
+fn run_psql_sql(
+    psql: &Path,
+    cfg: &EmbeddedPgConfig,
+    user: &str,
+    db: &str,
+    sql: &str,
+) -> Result<String, String> {
+    let output = new_pg_command(psql)
+        .args([
+            "-h",
+            &cfg.host,
+            "-p",
+            &cfg.port.to_string(),
+            "-U",
+            user,
+            "-d",
+            db,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-tAc",
+            sql,
+        ])
+        .output()
+        .map_err(|e| format!("تعذر تشغيل psql '{}': {}", psql.display(), e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(stderr);
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn resolve_superuser_name(psql: &Path, cfg: &EmbeddedPgConfig) -> Result<String, String> {
+    for candidate in ["postgres", "tars_user"] {
+        if run_psql_sql(psql, cfg, candidate, "postgres", "SELECT 1;").is_ok() {
+            append_startup_log(
+                &cfg.data_dir,
+                &format!("[provision] connected as superuser '{}'", candidate),
+            );
+            return Ok(candidate.to_string());
+        }
+    }
+    let msg = "تعذر الاتصال بخادم PostgreSQL المدمج بصلاحيات superuser (postgres أو tars_user).".to_string();
+    append_startup_log(&cfg.data_dir, &format!("[provision ERROR] {}", msg));
+    set_last_pg_diagnostic(msg.clone());
+    Err(msg)
+}
+
+/// إنشاء الدور tars_user وقاعدة البيانات tars_pos_db وتطبيق ملفات الهجرة SQL تلقائياً بشكل idempotent
 pub fn ensure_database_and_migrations(
     cfg: &EmbeddedPgConfig,
     resource_dir: Option<&Path>,
 ) -> Result<(), String> {
     let psql = pg_binary(&cfg.bin_dir, "psql");
+    let superuser = resolve_superuser_name(&psql, cfg)?;
 
-    // 1. ضبط كلمة المرور والتأكد من وجود قاعدة البيانات tars_pos_db
-    let _ = Command::new(&psql)
-        .args([
-            "-h",
-            &cfg.host,
-            "-p",
-            &cfg.port.to_string(),
-            "-U",
-            "tars_user",
-            "-d",
+    // 1. إنشاء أو تحديث الدور tars_user مع LOGIN وكلمة المرور المطابقة لسلسلة الاتصال (Idempotent)
+    let role_sql = "DO $$ BEGIN \
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tars_user') THEN \
+            CREATE ROLE tars_user WITH LOGIN SUPERUSER PASSWORD 'strong_password'; \
+        ELSE \
+            ALTER ROLE tars_user WITH LOGIN PASSWORD 'strong_password'; \
+        END IF; \
+    END $$;";
+
+    if let Err(err) = run_psql_sql(&psql, cfg, &superuser, "postgres", role_sql) {
+        let msg = format!("فشل إنشاء/تهيئة الدور tars_user: {}", err);
+        append_startup_log(&cfg.data_dir, &format!("[role ERROR] {}", msg));
+        set_last_pg_diagnostic(msg.clone());
+        return Err(msg);
+    }
+    append_startup_log(&cfg.data_dir, "[role] tars_user ready");
+
+    // 2. التحقق من وجود قاعدة البيانات tars_pos_db وإنشاؤها بملكية tars_user ومنح الصلاحيات كاملة
+    let db_exists = run_psql_sql(
+        &psql,
+        cfg,
+        &superuser,
+        "postgres",
+        "SELECT 1 FROM pg_database WHERE datname = 'tars_pos_db'",
+    )
+    .map(|out| out == "1")
+    .map_err(|e| {
+        let msg = format!("تعذر فحص وجود قاعدة البيانات tars_pos_db: {}", e);
+        append_startup_log(&cfg.data_dir, &format!("[db-check ERROR] {}", msg));
+        set_last_pg_diagnostic(msg.clone());
+        msg
+    })?;
+
+    if !db_exists {
+        if let Err(err) = run_psql_sql(
+            &psql,
+            cfg,
+            &superuser,
             "postgres",
-            "-c",
-            "ALTER USER tars_user WITH PASSWORD 'strong_password';",
-        ])
-        .output();
-
-    let check_db = Command::new(&psql)
-        .args([
-            "-h",
-            &cfg.host,
-            "-p",
-            &cfg.port.to_string(),
-            "-U",
-            "tars_user",
-            "-d",
-            "postgres",
-            "-tAc",
-            "SELECT 1 FROM pg_database WHERE datname = 'tars_pos_db'",
-        ])
-        .output()
-        .map_err(|e| format!("تعذر فحص قاعدة البيانات عبر psql: {}", e))?;
-
-    let exists = String::from_utf8_lossy(&check_db.stdout).trim() == "1";
-    if !exists {
-        let create_out = Command::new(&psql)
-            .args([
-                "-h",
-                &cfg.host,
-                "-p",
-                &cfg.port.to_string(),
-                "-U",
-                "tars_user",
-                "-d",
-                "postgres",
-                "-c",
-                "CREATE DATABASE tars_pos_db OWNER tars_user;",
-            ])
-            .output()
-            .map_err(|e| format!("تعذر إنشاء قاعدة البيانات tars_pos_db: {}", e))?;
-
-        if !create_out.status.success() {
-            let stderr = String::from_utf8_lossy(&create_out.stderr).trim().to_string();
-            return Err(format!("فشل إنشاء قاعدة البيانات tars_pos_db: {}", stderr));
+            "CREATE DATABASE tars_pos_db OWNER tars_user;",
+        ) {
+            let msg = format!("فشل إنشاء قاعدة البيانات tars_pos_db: {}", err);
+            append_startup_log(&cfg.data_dir, &format!("[db-create ERROR] {}", msg));
+            set_last_pg_diagnostic(msg.clone());
+            return Err(msg);
         }
+        append_startup_log(&cfg.data_dir, "[db] created tars_pos_db owned by tars_user");
+    }
 
-        // 2. تطبيق جميع ملفات الهجرة (*.sql) بالترتيب
+    let grant_db_sql = "ALTER DATABASE tars_pos_db OWNER TO tars_user; GRANT ALL PRIVILEGES ON DATABASE tars_pos_db TO tars_user;";
+    if let Err(err) = run_psql_sql(&psql, cfg, &superuser, "postgres", grant_db_sql) {
+        append_startup_log(&cfg.data_dir, &format!("[db-grant WARN] {}", err));
+    }
+    if let Err(err) = run_psql_sql(
+        &psql,
+        cfg,
+        &superuser,
+        "tars_pos_db",
+        "GRANT ALL ON SCHEMA public TO tars_user;",
+    ) {
+        append_startup_log(&cfg.data_dir, &format!("[schema-grant WARN] {}", err));
+    }
+
+    // 3. تطبيق جميع ملفات الهجرة (*.sql) بالترتيب عند الحاجة (Idempotent)
+    if !db_exists {
         let mut migration_dirs: Vec<PathBuf> = Vec::new();
         if let Some(res) = resource_dir {
             migration_dirs.push(res.join("drizzle").join("migrations"));
@@ -281,7 +339,7 @@ pub fn ensure_database_and_migrations(
                 sql_files.sort();
 
                 for sql_file in sql_files {
-                    let _ = Command::new(&psql)
+                    let out = new_pg_command(&psql)
                         .args([
                             "-h",
                             &cfg.host,
@@ -295,6 +353,27 @@ pub fn ensure_database_and_migrations(
                         ])
                         .arg(&sql_file)
                         .output();
+                    match out {
+                        Ok(res) if res.status.success() => {
+                            append_startup_log(
+                                &cfg.data_dir,
+                                &format!("[migration OK] {}", sql_file.display()),
+                            );
+                        }
+                        Ok(res) => {
+                            let err = String::from_utf8_lossy(&res.stderr).trim().to_string();
+                            append_startup_log(
+                                &cfg.data_dir,
+                                &format!("[migration WARN] {}: {}", sql_file.display(), err),
+                            );
+                        }
+                        Err(e) => {
+                            append_startup_log(
+                                &cfg.data_dir,
+                                &format!("[migration ERROR] {}: {}", sql_file.display(), e),
+                            );
+                        }
+                    }
                 }
             }
         }
