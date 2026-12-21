@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -7,6 +7,7 @@ import {
   CreditCard,
   DatabaseBackup,
   Printer,
+  ReceiptText,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -15,12 +16,36 @@ import {
 } from "../components/print/DailyClosingReportPrint";
 import type {
   BackupResult,
+  DailyClosingSummary,
   DailyClosingVariances,
   DailyClosingVariancesRequest,
 } from "../tauri-types";
 
 interface DailyClosingPageProps {
   onClosingCompleted?: () => void;
+}
+
+interface ActiveDailyClosingSaleItem {
+  id: number;
+  invoiceNumber: string;
+  customerName: string;
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  status: string;
+  createdAt: string;
+}
+
+interface ActiveDailyClosingSnapshot {
+  dailyClosingId: number;
+  openingCash: string;
+  cashIn: string;
+  cashOut: string;
+  expectedTransfer: string;
+  expectedCredit: string;
+  totalSalesAmount: string;
+  invoicesCount: number;
+  sales: ActiveDailyClosingSaleItem[];
 }
 
 async function invokeTauriCommand<T>(
@@ -77,7 +102,42 @@ function localDecimalFallback(
   };
 }
 
+function formatInvoiceStatus(status: string): { label: string; cls: string } {
+  switch (status) {
+    case "paid":
+      return {
+        label: "مدفوعة بالكامل",
+        cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+      };
+    case "partial":
+      return {
+        label: "مدفوعة جزئياً",
+        cls: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+      };
+    case "credit":
+      return {
+        label: "آجل",
+        cls: "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300",
+      };
+    case "cancelled":
+      return {
+        label: "ملغاة",
+        cls: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+      };
+    default:
+      return {
+        label: status,
+        cls: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+      };
+  }
+}
+
 export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) {
+  const [dailyClosingId, setDailyClosingId] = useState<number | null>(null);
+  const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [totalSalesAmount, setTotalSalesAmount] = useState("0.00");
+  const [salesList, setSalesList] = useState<ActiveDailyClosingSaleItem[]>([]);
+
   // القيم المتوقعة من النظام لليوم (بدون نافذة وردية)
   const [openingCash, setOpeningCash] = useState("0.00");
   const [cashIn, setCashIn] = useState("0.00");
@@ -97,6 +157,46 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [printReportData, setPrintReportData] =
     useState<DailyClosingReportPrintData | null>(null);
+
+  const loadLiveDailyClosingSnapshot = useCallback(async () => {
+    setLoadingSnapshot(true);
+    setErrorMsg(null);
+    try {
+      const snapshot = await invokeTauriCommand<ActiveDailyClosingSnapshot>(
+        "get_active_daily_closing_snapshot"
+      );
+
+      setDailyClosingId(snapshot.dailyClosingId);
+      setOpeningCash(snapshot.openingCash);
+      setCashIn(snapshot.cashIn);
+      setCashOut(snapshot.cashOut);
+      setExpectedTransfer(snapshot.expectedTransfer);
+      setExpectedCredit(snapshot.expectedCredit);
+      setTotalSalesAmount(snapshot.totalSalesAmount);
+      setSalesList(snapshot.sales);
+
+      const expectedCashNum =
+        (Number.parseFloat(snapshot.openingCash) || 0) +
+        (Number.parseFloat(snapshot.cashIn) || 0) -
+        (Number.parseFloat(snapshot.cashOut) || 0);
+
+      setActualCash(expectedCashNum.toFixed(2));
+      setActualTransfer(snapshot.expectedTransfer);
+      setActualCredit(snapshot.expectedCredit);
+    } catch (err) {
+      setErrorMsg(
+        `تعذر تحميل عمليات اليومية من قاعدة البيانات: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    } finally {
+      setLoadingSnapshot(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLiveDailyClosingSnapshot();
+  }, [loadLiveDailyClosingSnapshot]);
 
   // إعادة حساب الفروقات الثلاثة تلقائياً عبر أمر Rust `calculate_daily_closing_variances`
   useEffect(() => {
@@ -143,6 +243,15 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
     setErrorMsg(null);
     setStatusMsg(null);
     try {
+      if (dailyClosingId !== null) {
+        await invokeTauriCommand<DailyClosingSummary>("close_daily_shift", {
+          dailyClosingId,
+          actualCashCounted: actualCash,
+          closedByUserId: null,
+          notes: notes.trim() || null,
+        });
+      }
+
       let backupMessage = "";
       try {
         const backup = await invokeTauriCommand<BackupResult>(
@@ -156,9 +265,11 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
       }
 
       setStatusMsg(
-        `تم اعتماد إغلاق اليومية بنجاح (فرق الكاش: ${variances.cashVariance} | فرق التحويل: ${variances.transferVariance} | فرق الآجل: ${variances.creditVariance})${backupMessage}`
+        `تم اعتماد وحفظ إغلاق اليومية بنجاح (فرق الكاش: ${variances.cashVariance} | فرق التحويل: ${variances.transferVariance} | فرق الآجل: ${variances.creditVariance})${backupMessage}`
       );
+      setNotes("");
       onClosingCompleted?.();
+      await loadLiveDailyClosingSnapshot();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -192,21 +303,35 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
             إغلاق اليومية المباشر (الكاش، التحويل، والآجل)
           </h2>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            تسوية يومية مباشرة بدون نظام ورديات — يتم حساب الفروقات الثلاثة بدقة عشرية عبر نواة Rust وأخذ نسخة احتياطية فورية.
+            يتم سحب جميع عمليات البيع والتحصيل والمصروفات تلقائياً من قاعدة البيانات —{" "}
+            <span className="font-bold text-slate-800 dark:text-slate-200">
+              عدد الفواتير: {salesList.length} | إجمالي المبيعات: {totalSalesAmount}
+            </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setActualCash(variances?.expectedCash ?? "0.00");
-            setActualTransfer(expectedTransfer);
-            setActualCredit(expectedCredit);
-          }}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-        >
-          <RefreshCw className="h-4 w-4" />
-          <span>تعبئة القيم المتوقعة</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loadingSnapshot}
+            onClick={() => void loadLiveDailyClosingSnapshot()}
+            className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            <RefreshCw className={`h-4 w-4 ${loadingSnapshot ? "animate-spin" : ""}`} />
+            <span>{loadingSnapshot ? "جاري التحديث..." : "تحديث عمليات اليوم"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActualCash(variances?.expectedCash ?? "0.00");
+              setActualTransfer(expectedTransfer);
+              setActualCredit(expectedCredit);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>تعبئة القيم المتوقعة</span>
+          </button>
+        </div>
       </div>
 
       {/* تنبيه الفروقات قبل الاعتماد */}
@@ -375,6 +500,73 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
             </label>
           </div>
         </div>
+      </div>
+
+      {/* جدول عمليات البيع المسجلة في اليومية الحالية */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-white">
+            <ReceiptText className="h-5 w-5 text-amber-600" />
+            <span>عمليات البيع المسجلة في اليومية الحالية ({salesList.length})</span>
+          </div>
+          <span className="rounded-lg bg-slate-100 px-3 py-1 font-mono text-sm font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+            إجمالي المبيعات: {totalSalesAmount}
+          </span>
+        </div>
+
+        {salesList.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            لا توجد فواتير بيع مسجلة في اليومية المفتوحة حالياً.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                  <th className="px-3 py-2">رقم الفاتورة</th>
+                  <th className="px-3 py-2">العميل</th>
+                  <th className="px-3 py-2">الإجمالي</th>
+                  <th className="px-3 py-2">المدفوع</th>
+                  <th className="px-3 py-2">المتبقي آجل</th>
+                  <th className="px-3 py-2">الحالة</th>
+                  <th className="px-3 py-2">الوقت</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {salesList.map((sale) => {
+                  const badge = formatInvoiceStatus(sale.status);
+                  return (
+                    <tr key={sale.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-3 py-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                        {sale.invoiceNumber}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                        {sale.customerName}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                        {sale.totalAmount}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        {sale.paidAmount}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-semibold text-purple-700 dark:text-purple-400">
+                        {sale.remainingAmount}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {sale.createdAt.slice(0, 19).replace("T", " ")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* الملاحظات وزر الاعتماد والنسخ الاحتياطي */}

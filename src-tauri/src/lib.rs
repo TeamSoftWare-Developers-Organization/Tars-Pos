@@ -19,7 +19,8 @@ use commands::backup_and_ai::{
     AiEngineResult, BackupLogDto, BackupProfileDto, BackupResult, SaveBackupProfileRequest,
 };
 use commands::daily_closing::{
-    calculate_daily_closing_db, get_daily_closing_history_db, DailyClosingSummary,
+    calculate_daily_closing_db, get_active_daily_closing_snapshot_db,
+    get_daily_closing_history_db, ActiveDailyClosingSnapshot, DailyClosingSummary,
 };
 use commands::inventory::{
     inventory_conduct_periodic_count_db, inventory_create_product_db,
@@ -203,6 +204,11 @@ pub async fn print_raw_receipt_linux(
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_daily_closing_history() -> Result<Vec<DailyClosingSummary>, String> {
     get_daily_closing_history_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn get_active_daily_closing_snapshot() -> Result<ActiveDailyClosingSnapshot, String> {
+    get_active_daily_closing_snapshot_db().await
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -432,6 +438,7 @@ pub fn run() {
             tauri_commands::calculate_daily_closing,
             tauri_commands::close_daily_shift,
             tauri_commands::get_daily_closing_history,
+            tauri_commands::get_active_daily_closing_snapshot,
             tauri_commands::create_database_backup,
             tauri_commands::restore_database_backup,
             tauri_commands::run_ai_engine,

@@ -366,3 +366,166 @@ pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, 
         })
         .collect())
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveDailyClosingSaleItem {
+    pub id: i32,
+    pub invoice_number: String,
+    pub customer_name: String,
+    pub total_amount: String,
+    pub paid_amount: String,
+    pub remaining_amount: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveDailyClosingSnapshot {
+    pub daily_closing_id: i32,
+    pub opening_cash: String,
+    pub cash_in: String,
+    pub cash_out: String,
+    pub expected_transfer: String,
+    pub expected_credit: String,
+    pub total_sales_amount: String,
+    pub invoices_count: usize,
+    pub sales: Vec<ActiveDailyClosingSaleItem>,
+}
+
+/// جلب بيانات اليومية المفتوحة حالياً مع إجماليات الكاش والتحويل والآجل وقائمة فواتير البيع الحقيقية
+pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosingSnapshot, String> {
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await?;
+
+    // 1. جلب اليومية المفتوحة أو إنشاء واحدة تلقائياً (بدون نظام ورديات)
+    let shift_row = match client
+        .query_opt(
+            "SELECT id, opening_cash_balance::text
+             FROM daily_closings
+             WHERE status = 'open'
+             ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب اليومية المفتوحة: {}", e))?
+    {
+        Some(row) => row,
+        None => client
+            .query_one(
+                "INSERT INTO daily_closings (opening_cash_balance, status)
+                 VALUES (0.00, 'open')
+                 RETURNING id, opening_cash_balance::text",
+                &[],
+            )
+            .await
+            .map_err(|e| format!("فشل إنشاء سجل يومية مفتوحة: {}", e))?,
+    };
+
+    let daily_closing_id: i32 = shift_row.get(0);
+    let opening_cash_str: String = shift_row.get(1);
+    let opening_cash = Decimal::from_str(&opening_cash_str).unwrap_or(dec!(0));
+
+    // 2. تجميع المقبوضات الفعلية في اليومية (مبيعات + سندات قبض) مفصولة بين الكاش والتحويل/البطاقات
+    let inflow_rows = client
+        .query(
+            "SELECT COALESCE(pm.code, CASE WHEN ta.type = 'cash_box' THEN 'cash' ELSE 'bank_transfer' END) AS code,
+                    COALESCE(SUM(tt.amount), 0)::text
+             FROM treasury_transactions tt
+             JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
+             LEFT JOIN payment_methods pm ON pm.id = tt.payment_method_id
+             WHERE tt.daily_closing_id = $1
+               AND tt.tx_type = 'inflow'
+             GROUP BY 1",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("فشل تجميع مقبوضات اليومية: {}", e))?;
+
+    let mut cash_in = dec!(0);
+    let mut expected_transfer = dec!(0);
+    for row in inflow_rows {
+        let code: String = row.get(0);
+        let amt = Decimal::from_str(&row.get::<_, String>(1)).unwrap_or(dec!(0));
+        if code == "cash" {
+            cash_in += amt;
+        } else {
+            expected_transfer += amt;
+        }
+    }
+
+    // 3. تجميع المصروفات والمرتجعات النقدية الخارجة من درج الكاش خلال اليومية
+    let outflow_row = client
+        .query_one(
+            "SELECT COALESCE(SUM(tt.amount), 0)::text
+             FROM treasury_transactions tt
+             JOIN treasury_accounts ta ON ta.id = tt.treasury_account_id
+             WHERE tt.daily_closing_id = $1
+               AND tt.tx_type = 'outflow'
+               AND ta.type = 'cash_box'",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("فشل تجميع مصروفات الكاش لليومية: {}", e))?;
+    let cash_out = Decimal::from_str(&outflow_row.get::<_, String>(0)).unwrap_or(dec!(0));
+
+    // 4. جلب فواتير البيع المسجلة خلال اليومية الحالية وحساب الآجل وإجمالي المبيعات
+    let sale_rows = client
+        .query(
+            "SELECT si.id,
+                    si.invoice_number,
+                    COALESCE(c.name, 'عميل نقدي عام') AS customer_name,
+                    si.total_amount::text,
+                    si.paid_amount::text,
+                    si.remaining_amount::text,
+                    si.status::text,
+                    si.created_at::text
+             FROM sales_invoices si
+             LEFT JOIN customers c ON c.id = si.customer_id
+             WHERE si.daily_closing_id = $1
+             ORDER BY si.id DESC",
+            &[&daily_closing_id],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب فواتير مبيعات اليومية: {}", e))?;
+
+    let mut expected_credit = dec!(0);
+    let mut total_sales_amount = dec!(0);
+    let mut sales = Vec::with_capacity(sale_rows.len());
+
+    for row in sale_rows {
+        let total_str: String = row.get(3);
+        let paid_str: String = row.get(4);
+        let remaining_str: String = row.get(5);
+        let status: String = row.get(6);
+
+        if status != "cancelled" {
+            total_sales_amount += Decimal::from_str(&total_str).unwrap_or(dec!(0));
+            expected_credit += Decimal::from_str(&remaining_str).unwrap_or(dec!(0));
+        }
+
+        sales.push(ActiveDailyClosingSaleItem {
+            id: row.get(0),
+            invoice_number: row.get(1),
+            customer_name: row.get(2),
+            total_amount: total_str,
+            paid_amount: paid_str,
+            remaining_amount: remaining_str,
+            status,
+            created_at: row.get(7),
+        });
+    }
+
+    Ok(ActiveDailyClosingSnapshot {
+        daily_closing_id,
+        opening_cash: opening_cash.round_dp(2).to_string(),
+        cash_in: cash_in.round_dp(2).to_string(),
+        cash_out: cash_out.round_dp(2).to_string(),
+        expected_transfer: expected_transfer.round_dp(2).to_string(),
+        expected_credit: expected_credit.round_dp(2).to_string(),
+        total_sales_amount: total_sales_amount.round_dp(2).to_string(),
+        invoices_count: sales.len(),
+        sales,
+    })
+}
