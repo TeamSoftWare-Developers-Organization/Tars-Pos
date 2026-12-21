@@ -111,7 +111,7 @@ pub async fn calculate_daily_closing_db(
     let business_date: Option<String> = shift_row.get(4);
     let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
 
-    // 2. حساب مقبوضات الوردية (فواتير المبيعات + سندات القبض) مفصولة حسب طريقة الدفع
+    // 2. حساب مقبوضات فواتير المبيعات خلال اليومية (دون تكرار سندات القبض التي تُجمع في الخطوة 2.1)
     let payment_rows = client
         .query(
             "SELECT COALESCE(pm.code, CASE WHEN ta.type = 'cash_box' THEN 'cash' ELSE 'bank_transfer' END) AS code,
@@ -121,6 +121,7 @@ pub async fn calculate_daily_closing_db(
              LEFT JOIN payment_methods pm ON pm.id = tt.payment_method_id
              WHERE tt.daily_closing_id = $1
                AND tt.tx_type = 'inflow'
+               AND tt.category = 'sales'
              GROUP BY 1",
             &[&daily_closing_id],
         )
@@ -321,20 +322,14 @@ pub async fn calculate_daily_closing_db(
     Ok(summary)
 }
 
-/// جلب سجل إغلاقات الورديات السابقة للطباعة والمراجعة
+/// جلب سجل إغلاقات اليوميات للطباعة والمراجعة بحسابات دقيقة ومحدّثة لكل القنوات
 pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, String> {
     let client = connect_db().await?;
     ensure_accounting_schema(&client).await?;
 
     let rows = client
         .query(
-            "SELECT id, opening_cash_balance::text, expected_cash_total::text,
-                    actual_cash_counted::text, cash_difference::text,
-                    total_bank_transfers::text, total_card_payments::text,
-                    total_cash_receipts::text, total_bank_receipts::text,
-                    total_sales_returns::text, total_sales::text,
-                    total_expenses::text, status::text,
-                    opened_at::text, closed_at::text,
+            "SELECT id, actual_cash_counted::text,
                     COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
              FROM daily_closings
              ORDER BY COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) DESC, id DESC LIMIT 30",
@@ -343,36 +338,22 @@ pub async fn get_daily_closing_history_db() -> Result<Vec<DailyClosingSummary>, 
         .await
         .map_err(|e| format!("فشل جلب سجل الإغلاقات اليومية: {}", e))?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let bank_total = Decimal::from_str(&r.get::<_, String>(5)).unwrap_or(dec!(0));
-            let card_total = Decimal::from_str(&r.get::<_, String>(6)).unwrap_or(dec!(0));
-            let non_cash = (bank_total + card_total).round_dp(2);
-            DailyClosingSummary {
-                daily_closing_id: r.get(0),
-                business_date: r.get(15),
-                opening_cash_balance: r.get(1),
-                cash_sales_inflow: "0.00".to_string(),
-                cash_receipts_inflow: r.get(7),
-                cash_expenses_outflow: r.get(11),
-                transport_expenses_cash: "0.00".to_string(),
-                sales_returns_cash: r.get(9),
-                sales_returns_bank: "0.00".to_string(),
-                expected_cash_in_drawer: r.get(2),
-                actual_cash_counted: r.get(3),
-                cash_difference: r.get(4),
-                bank_transfer_total: r.get(5),
-                bank_receipts_inflow: r.get(8),
-                card_payments_total: r.get(6),
-                total_non_cash: non_cash.to_string(),
-                total_revenue_all_channels: r.get(10),
-                status: r.get(12),
-                opened_at: r.get(13),
-                closed_at: r.get(14),
+    let mut summaries = Vec::with_capacity(rows.len());
+    for r in rows {
+        let id: i32 = r.get(0);
+        let stored_actual: Option<String> = r.get(1);
+        let bdate: Option<String> = r.get(2);
+        if let Ok(mut summary) =
+            calculate_daily_closing_db(id, stored_actual, false, None, None).await
+        {
+            if summary.business_date.is_none() {
+                summary.business_date = bdate;
             }
-        })
-        .collect())
+            summaries.push(summary);
+        }
+    }
+
+    Ok(summaries)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

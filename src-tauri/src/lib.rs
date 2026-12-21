@@ -57,6 +57,7 @@ use commands::sales_and_receipts::{
     CreateSalesInvoiceResult, CustomerDebtDto, CustomerStatementEntryDto, OpenShiftDto,
     PosBootstrapData, UpdateCustomerRequest,
 };
+use commands::system_reset::{reset_all_system_data_db, SystemResetResult};
 use commands::updater::{GitUpdateSummary, UpdateCheckResult};
 
 // ==========================================
@@ -368,6 +369,11 @@ pub async fn inventory_delete_category(category_id: i32) -> Result<bool, String>
     inventory_delete_category_db(category_id).await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn reset_all_system_data(admin_password: String) -> Result<SystemResetResult, String> {
+    reset_all_system_data_db(admin_password).await
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
@@ -519,6 +525,7 @@ pub fn run() {
             tauri_commands::inventory_delete_product,
             tauri_commands::inventory_create_category,
             tauri_commands::inventory_delete_category,
+            tauri_commands::reset_all_system_data,
             tauri_commands::check_for_updates,
             tauri_commands::check_git_updates,
             tauri_commands::download_and_install_update,

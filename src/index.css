@@ -10,10 +10,12 @@
 }
 
 @media print {
-  body:has(> .a4-sales-invoice) > #root {
+  body:has(> .a4-sales-invoice) > #root,
+  body:has(> .a4-closing-report) > #root {
     display: none !important;
   }
-  body:has(> .a4-sales-invoice) > .a4-sales-invoice {
+  body:has(> .a4-sales-invoice) > .a4-sales-invoice,
+  body:has(> .a4-closing-report) > .a4-closing-report {
     display: block !important;
     visibility: visible !important;
     position: static !important;
@@ -21,11 +23,13 @@
     max-width: 100% !important;
     background: #ffffff !important;
     color: #000000 !important;
-    padding: 0 !important;
+    padding: 12mm 14mm !important;
     margin: 0 !important;
     box-shadow: none !important;
+    box-sizing: border-box !important;
   }
-  body:has(> .a4-sales-invoice) > .a4-sales-invoice * {
+  body:has(> .a4-sales-invoice) > .a4-sales-invoice *,
+  body:has(> .a4-closing-report) > .a4-closing-report * {
     visibility: visible !important;
   }
   body * {
