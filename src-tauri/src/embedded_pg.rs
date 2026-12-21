@@ -1,7 +1,7 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -433,25 +433,40 @@ pub fn start_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<bool, String> {
     let log_file = cfg.data_dir.join("postgres.log");
     let opts = format!("-p {} -h {}", cfg.port, cfg.host);
 
-    let output = new_pg_command(&pg_ctl)
+    // استخدام Stdio::null() مع -W يمنع تعليق عملية pg_ctl على Windows بسبب وراثة postgres.exe لأنابيب stdout/stderr
+    let status = new_pg_command(&pg_ctl)
         .arg("start")
+        .arg("-W")
         .arg("-D")
         .arg(&cfg.data_dir)
         .arg("-l")
         .arg(&log_file)
         .arg("-o")
         .arg(&opts)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
         .map_err(|e| format!("تعذر تشغيل pg_ctl من '{}': {}", pg_ctl.display(), e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        append_startup_log(&cfg.data_dir, &format!("[pg_ctl ERROR] {}", stderr));
-        return Err(format!("فشل بدء خادم PostgreSQL المدمج: {}", stderr));
+    if !status.success() {
+        let log_tail = std::fs::read_to_string(&log_file)
+            .unwrap_or_default()
+            .lines()
+            .rev()
+            .take(5)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        append_startup_log(&cfg.data_dir, &format!("[pg_ctl ERROR] status={:?} log={}", status.code(), log_tail));
+        return Err(format!("فشل بدء خادم PostgreSQL المدمج: {}", log_tail));
     }
 
-    for _ in 0..30 {
+    for _ in 0..40 {
         if is_ready(cfg) {
+            append_startup_log(&cfg.data_dir, "[pg_ctl] PostgreSQL ready.");
             return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -467,18 +482,25 @@ pub fn stop_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<(), String> {
     }
 
     let pg_ctl = pg_binary(&cfg.bin_dir, "pg_ctl");
-    let output = new_pg_command(&pg_ctl)
+    let status = new_pg_command(&pg_ctl)
         .arg("stop")
         .arg("-D")
         .arg(&cfg.data_dir)
         .arg("-m")
         .arg("fast")
-        .output()
+        .arg("-t")
+        .arg("5")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
         .map_err(|e| format!("تعذر إيقاف خادم PostgreSQL المدمج عبر pg_ctl: {}", e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("فشل إيقاف خادم PostgreSQL المدمج: {}", stderr));
+    if !status.success() {
+        return Err(format!(
+            "فشل إيقاف خادم PostgreSQL المدمج (رمز الخروج: {:?})",
+            status.code()
+        ));
     }
 
     Ok(())
