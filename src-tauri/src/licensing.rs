@@ -5,7 +5,17 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
 use std::process::Command;
+
+#[cfg(target_os = "windows")]
+fn new_hidden_command(program: &str) -> Command {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
 
 // استبدل هذا النص بالمفتاح العام الناتج من أداة التوليد الخاصة بك (32 بايت Base64)
 const EMBEDDED_PUBLIC_KEY_B64: &str = "o/50m5daKtnZwU5Qta4/h7xJb7qsdNdahfzB/isfTxA=";
@@ -39,7 +49,7 @@ fn collect_raw_machine_identifiers() -> String {
     #[cfg(target_os = "windows")]
     {
         // 1. قراءة MachineGuid من سجل Windows
-        if let Ok(out) = Command::new("reg")
+        if let Ok(out) = new_hidden_command("reg")
             .args([
                 "query",
                 r"HKLM\SOFTWARE\Microsoft\Cryptography",
@@ -54,7 +64,7 @@ fn collect_raw_machine_identifiers() -> String {
         }
 
         // 2. الرقم التسلسلي للوحة الأم عبر PowerShell CIM
-        if let Ok(out) = Command::new("powershell")
+        if let Ok(out) = new_hidden_command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
@@ -68,7 +78,7 @@ fn collect_raw_machine_identifiers() -> String {
         }
 
         // 3. معرّف المعالج
-        if let Ok(out) = Command::new("powershell")
+        if let Ok(out) = new_hidden_command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
@@ -112,6 +122,23 @@ pub fn compute_hardware_id() -> String {
 }
 
 fn default_license_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            if !local_app_data.trim().is_empty() {
+                return PathBuf::from(local_app_data).join("TarsPOS").join("tars.lic");
+            }
+        }
+        if let Ok(user_profile) = std::env::var("USERPROFILE") {
+            if !user_profile.trim().is_empty() {
+                return PathBuf::from(user_profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join("TarsPOS")
+                    .join("tars.lic");
+            }
+        }
+    }
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("XDG_DATA_HOME"))
         .map(PathBuf::from)
@@ -264,16 +291,42 @@ pub fn check_app_license() -> LicenseCheckStatus {
     let path = default_license_path();
     let current_hw = compute_hardware_id();
 
-    let Ok(content) = fs::read_to_string(&path) else {
-        return LicenseCheckStatus {
-            is_valid: false,
-            hardware_id: current_hw,
-            customer_name: None,
-            message: "النظام غير مفعّل على هذا الجهاز. أرسل رمز الجهاز للمزود للحصول على مفتاح التفعيل.".to_string(),
-        };
-    };
+    if let Ok(content) = fs::read_to_string(&path) {
+        return verify_license_content(&content);
+    }
 
-    verify_license_content(&content)
+    // ترحيل تلقائي من المسارات القديمة (مجلد التشغيل/التثبيت) إلى %LOCALAPPDATA%\TarsPOS\tars.lic
+    let mut legacy_candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            legacy_candidates.push(exe_dir.join("tars.lic"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        legacy_candidates.push(cwd.join("tars.lic"));
+    }
+
+    for legacy in legacy_candidates {
+        if legacy != path {
+            if let Ok(content) = fs::read_to_string(&legacy) {
+                let status = verify_license_content(&content);
+                if status.is_valid {
+                    if let Some(parent) = path.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let _ = fs::write(&path, content.trim());
+                }
+                return status;
+            }
+        }
+    }
+
+    LicenseCheckStatus {
+        is_valid: false,
+        hardware_id: current_hw,
+        customer_name: None,
+        message: "النظام غير مفعّل على هذا الجهاز. أرسل رمز الجهاز للمزود للحصول على مفتاح التفعيل.".to_string(),
+    }
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]

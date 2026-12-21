@@ -467,7 +467,7 @@ pub fn stop_embedded_postgres(cfg: &EmbeddedPgConfig) -> Result<(), String> {
     }
 
     let pg_ctl = pg_binary(&cfg.bin_dir, "pg_ctl");
-    let output = Command::new(&pg_ctl)
+    let output = new_pg_command(&pg_ctl)
         .arg("stop")
         .arg("-D")
         .arg(&cfg.data_dir)

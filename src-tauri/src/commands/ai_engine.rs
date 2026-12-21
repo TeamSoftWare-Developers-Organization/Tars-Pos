@@ -139,7 +139,13 @@ pub fn run_python_blocking(
     let started_at = Instant::now();
 
     // تمرير DATABASE_URL عبر متغير البيئة env فقط (وليس في args) لحمايته من الظهور في قائمة العمليات
-    let mut child = Command::new(python_bin)
+    let mut cmd = Command::new(python_bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
         .arg(script_path)
         .arg("--task")
         .arg(task_name)
@@ -316,7 +322,13 @@ pub fn run_bundled_ai_binary_blocking(
     let bin_str = binary_path.to_string_lossy().to_string();
     let started_at = Instant::now();
 
-    let mut child = Command::new(binary_path)
+    let mut cmd = Command::new(binary_path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
         .arg("--task")
         .arg(task_name)
         .env("DATABASE_URL", database_url)

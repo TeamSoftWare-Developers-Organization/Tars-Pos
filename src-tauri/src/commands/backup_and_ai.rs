@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use tokio::fs;
 use tokio::process::Command;
 
+fn new_hidden_tokio_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupResult {
@@ -62,7 +71,7 @@ pub async fn run_database_backup() -> Result<BackupResult, String> {
     let file_path = backup_dir.join(&filename);
     let file_path_str = file_path.to_string_lossy().to_string();
 
-    let output = Command::new("pg_dump")
+    let output = new_hidden_tokio_command("pg_dump")
         .arg("--dbname")
         .arg(&database_url)
         .arg("--format=plain")
@@ -110,7 +119,7 @@ pub async fn restore_database_backup_file(file_path: String) -> Result<String, S
     let database_url = env::var("DATABASE_URL")
         .map_err(|_| "متغير DATABASE_URL غير مضبوط في البيئة.".to_string())?;
 
-    let output = Command::new("psql")
+    let output = new_hidden_tokio_command("psql")
         .arg(&database_url)
         .arg("-v")
         .arg("ON_ERROR_STOP=1")
@@ -139,7 +148,7 @@ pub async fn invoke_python_ai_engine(task: Option<String>) -> Result<AiEngineRes
         env::var("TARS_AI_SCRIPT_PATH").unwrap_or_else(|_| "./ai-engine/main.py".to_string());
     let task_name = task.unwrap_or_else(|| "full_analysis".to_string());
 
-    let output = Command::new("python3")
+    let output = new_hidden_tokio_command("python3")
         .arg(&script_path)
         .arg("--task")
         .arg(&task_name)
@@ -408,7 +417,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
         "postgresql" => {
             let file_path = backup_dir.join(format!("{}_pg_{}.sql", safe_name, timestamp));
             let _ = dotenvy::dotenv();
-            let mut cmd = Command::new("pg_dump");
+            let mut cmd = new_hidden_tokio_command("pg_dump");
             if let (Some(h), Some(db)) = (host.as_deref(), db_name.as_deref()) {
                 if !h.trim().is_empty() && !db.trim().is_empty() {
                     cmd.arg("-h").arg(h.trim());
@@ -489,7 +498,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "اسم قاعدة بيانات MySQL/MariaDB مطلوب.".to_string())?;
             let file_path = backup_dir.join(format!("{}_mysql_{}.sql", safe_name, timestamp));
-            let mut cmd = Command::new("mysqldump");
+            let mut cmd = new_hidden_tokio_command("mysqldump");
             if let Some(h) = host.as_deref().filter(|s| !s.trim().is_empty()) {
                 cmd.arg(format!("--host={}", h.trim()));
             }

@@ -6,6 +6,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn new_hidden_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreBackupRequest {
@@ -91,7 +101,7 @@ pub fn restore_backup_blocking(
     let safety_path = backup_dir.join(format!("pre_restore_safety_{}.sql", ts));
     let safety_path_str = safety_path.to_string_lossy().to_string();
 
-    let safety_out = Command::new("pg_dump")
+    let safety_out = new_hidden_command("pg_dump")
         .arg("--dbname")
         .arg(database_url)
         .arg("--format=plain")
@@ -113,7 +123,7 @@ pub fn restore_backup_blocking(
     // 2. تنفيذ الاستعادة بالأداة المطابقة لصيغة الملف
     let (engine_label, output) = match format {
         BackupFormat::CustomPgDump => {
-            let out = Command::new("pg_restore")
+            let out = new_hidden_command("pg_restore")
                 .arg("--dbname")
                 .arg(database_url)
                 .arg("--clean")
@@ -126,7 +136,7 @@ pub fn restore_backup_blocking(
             ("pg_restore (PGDMP)", out)
         }
         BackupFormat::PlainSql => {
-            let out = Command::new("psql")
+            let out = new_hidden_command("psql")
                 .arg(database_url)
                 .arg("-v")
                 .arg("ON_ERROR_STOP=1")
