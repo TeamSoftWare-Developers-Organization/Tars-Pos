@@ -182,8 +182,8 @@ export function InvoiceReceiptPrint({ data }: InvoiceReceiptPrintProps) {
             {Number(data.discountAmount) > 0 && (
               <div className="flex justify-between">
                 <span>الخصم:</span>
-                <span className="font-mono font-bold">
-                  -{data.discountAmount}
+                <span dir="ltr" className="font-mono font-bold">
+                  {data.discountAmount.replace(/^-/, "")}
                 </span>
               </div>
             )}
