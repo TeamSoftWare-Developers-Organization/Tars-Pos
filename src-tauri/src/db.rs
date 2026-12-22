@@ -285,5 +285,9 @@ pub async fn ensure_accounting_schema(client: &Client) -> Result<(), String> {
     client
         .batch_execute(sql)
         .await
-        .map_err(|e| format!("فشل تهيئة جداول المحاسبة وسندات القبض: {}", e))
+        .map_err(|e| format!("فشل تهيئة جداول المحاسبة وسندات القبض: {}", e))?;
+
+    let _ = crate::commands::auth::ensure_default_admin_user(client).await;
+
+    Ok(())
 }

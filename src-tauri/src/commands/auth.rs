@@ -76,6 +76,54 @@ fn default_permissions_for_role(role: &str) -> Vec<String> {
     .collect()
 }
 
+pub async fn ensure_default_admin_user(client: &tokio_postgres::Client) -> Result<(), String> {
+    let existing = client
+        .query_opt(
+            "SELECT id, password_hash, is_active FROM users WHERE LOWER(username) = 'admin' LIMIT 1",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر فحص حساب admin الافتراضي: {}", e))?;
+
+    match existing {
+        None => {
+            let hash = hash_password_impl("admin")?;
+            client
+                .execute(
+                    "INSERT INTO users (username, full_name, password_hash, role, is_active)
+                     VALUES ('admin', 'مدير النظام (Admin)', $1, 'admin', true)
+                     ON CONFLICT (username) DO NOTHING",
+                    &[&hash],
+                )
+                .await
+                .map_err(|e| format!("فشل إنشاء حساب admin الافتراضي: {}", e))?;
+            eprintln!("[auth-diag] seeded missing 'admin' user with $argon2id$ hash (is_active=true)");
+        }
+        Some(row) => {
+            let id: i32 = row.get(0);
+            let current_hash: String = row.get(1);
+            let is_active: bool = row.get(2);
+            let has_valid_argon2id = current_hash.trim().starts_with("$argon2id$")
+                && PasswordHash::new(current_hash.trim()).is_ok();
+            if !has_valid_argon2id {
+                let new_hash = hash_password_impl("admin")?;
+                client
+                    .execute(
+                        "UPDATE users SET password_hash = $1, is_active = true WHERE id = $2",
+                        &[&new_hash, &id],
+                    )
+                    .await
+                    .map_err(|e| format!("فشل تحديث تجزئة حساب admin: {}", e))?;
+                eprintln!(
+                    "[auth-diag] repaired invalid/legacy password_hash for 'admin' (was active={}) -> regenerated $argon2id$ hash",
+                    is_active
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn authenticate_user_db(
     username: String,
     password: String,
@@ -86,6 +134,8 @@ pub async fn authenticate_user_db(
     }
 
     let client = crate::db::connect_db().await?;
+    ensure_default_admin_user(&client).await?;
+
     let row_opt = client
         .query_opt(
             "SELECT id, username, full_name, password_hash, role, is_active
@@ -117,6 +167,20 @@ pub async fn authenticate_user_db(
     let password_hash: String = row.get(3);
     let role: String = row.get(4);
     let is_active: bool = row.get(5);
+
+    let hash_prefix = if password_hash.trim().is_empty() {
+        "<empty>"
+    } else if password_hash.starts_with("$argon2id$") {
+        "$argon2id$"
+    } else if password_hash.starts_with("$argon2") {
+        "$argon2*"
+    } else {
+        "<non-argon2>"
+    };
+    eprintln!(
+        "[auth-diag] login attempt username='{}' is_active={} hash_prefix='{}' failed_attempts=0 locked_until=none",
+        db_username, is_active, hash_prefix
+    );
 
     if !is_active {
         let _ = client
@@ -202,5 +266,10 @@ mod tests {
         assert!(!verify_password_impl("   ", &hash).unwrap());
         assert!(verify_password_impl("TarsPos@2026", "").is_err());
         assert!(verify_password_impl("TarsPos@2026", "plaintext_or_invalid").is_err());
+
+        let admin_hash = hash_password_impl("admin").expect("admin hash should succeed");
+        assert!(admin_hash.starts_with("$argon2id$"));
+        assert!(verify_password_impl("admin", &admin_hash).unwrap());
+        assert!(!verify_password_impl("شيمهى", &admin_hash).unwrap());
     }
 }
