@@ -93,7 +93,7 @@ export async function loginWithCredentials(
   invoke?: TauriInvokeFn
 ): Promise<AuthenticatedSession> {
   const cleanUsername = username.trim().toLowerCase();
-  if (!cleanUsername || !password) {
+  if (!cleanUsername || !password.trim()) {
     throw new Error("يرجى إدخال اسم المستخدم وكلمة المرور.");
   }
 
@@ -178,9 +178,10 @@ export async function createUserAccount(
   },
   invoke?: TauriInvokeFn
 ) {
-  const passwordHash = invoke
-    ? await invoke<string>("hash_password", { password: input.password })
-    : input.password;
+  if (!invoke) {
+    throw new Error("إنشاء الحساب يتطلب تشفير كلمة المرور عبر نواة Rust (Argon2id).");
+  }
+  const passwordHash = await invoke<string>("hash_password", { password: input.password });
 
   const [created] = await db
     .insert(users)

@@ -1,9 +1,6 @@
 import React, { useState } from "react";
 import { Lock, LogIn, ShieldCheck } from "lucide-react";
-import {
-  DEFAULT_ROLE_PERMISSIONS,
-  type AuthenticatedSession,
-} from "../../services/auth.service";
+import type { AuthenticatedSession } from "../../services/auth.service";
 
 interface LoginScreenProps {
   onAuthenticate: (
@@ -24,9 +21,13 @@ export function LoginScreen({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const pwd = password;
+    if (!username.trim() || !pwd.trim()) {
+      setError("يرجى إدخال اسم المستخدم وكلمة المرور.");
+      return;
+    }
     setLoading(true);
     setError(null);
-    const pwd = password;
     setPassword(""); // مسح كلمة المرور من الذاكرة فوراً
     try {
       const session = await onAuthenticate(username, pwd);
@@ -194,12 +195,3 @@ export function SessionLockOverlay({
     </div>
   );
 }
-
-/** جلسة مدير افتراضية مساعدة لوضع التطوير السريع */
-export const DEV_ADMIN_SESSION: AuthenticatedSession = {
-  userId: 1,
-  username: "admin",
-  fullName: "مدير النظام",
-  role: "admin",
-  permissions: DEFAULT_ROLE_PERMISSIONS.admin,
-};

@@ -24,7 +24,14 @@ pub fn hash_password_impl(password: &str) -> Result<String, String> {
 
 /// التحقق من تطابق كلمة المرور مع سلسلة PHC المخزّنة في قاعدة البيانات
 pub fn verify_password_impl(password: &str, password_hash: &str) -> Result<bool, String> {
-    let parsed_hash = PasswordHash::new(password_hash)
+    if password.trim().is_empty() {
+        return Ok(false);
+    }
+    let clean_hash = password_hash.trim();
+    if clean_hash.is_empty() || !clean_hash.starts_with("$argon2") {
+        return Err("تجزئة كلمة المرور في قاعدة البيانات غير صالحة أو مفقودة.".to_string());
+    }
+    let parsed_hash = PasswordHash::new(clean_hash)
         .map_err(|e| format!("صيغة تجزئة كلمة المرور غير صالحة: {}", e))?;
     let argon2 = build_argon2id();
     Ok(argon2
@@ -74,7 +81,7 @@ pub async fn authenticate_user_db(
     password: String,
 ) -> Result<AuthenticatedUserSession, String> {
     let clean_username = username.trim().to_lowercase();
-    if clean_username.is_empty() || password.is_empty() {
+    if clean_username.is_empty() || password.trim().is_empty() {
         return Err("يرجى إدخال اسم المستخدم وكلمة المرور.".to_string());
     }
 
@@ -122,11 +129,18 @@ pub async fn authenticate_user_db(
         return Err("الحساب معطّل ولا يمكنه تسجيل الدخول.".to_string());
     }
 
-    let valid = if password_hash.starts_with("$argon2") {
-        verify_password_impl(&password, &password_hash).unwrap_or(false)
-    } else {
-        false
-    };
+    if password_hash.trim().is_empty() || !password_hash.starts_with("$argon2") {
+        let _ = client
+            .execute(
+                "INSERT INTO user_audit_logs (user_id, username, action, details)
+                 VALUES ($1, $2, 'login_failed', 'تجزئة كلمة المرور غير صالحة أو مفقودة')",
+                &[&user_id, &db_username],
+            )
+            .await;
+        return Err("تجزئة كلمة المرور في قاعدة البيانات غير صالحة؛ تم رفض الدخول.".to_string());
+    }
+
+    let valid = verify_password_impl(&password, &password_hash)?;
 
     if !valid {
         let _ = client
@@ -184,5 +198,9 @@ mod tests {
         assert!(hash.starts_with("$argon2id$"));
         assert!(verify_password_impl("TarsPos@2026", &hash).unwrap());
         assert!(!verify_password_impl("WrongPassword", &hash).unwrap());
+        assert!(!verify_password_impl("شيمهى", &hash).unwrap());
+        assert!(!verify_password_impl("   ", &hash).unwrap());
+        assert!(verify_password_impl("TarsPos@2026", "").is_err());
+        assert!(verify_password_impl("TarsPos@2026", "plaintext_or_invalid").is_err());
     }
 }

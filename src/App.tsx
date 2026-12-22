@@ -90,7 +90,7 @@ export function App() {
     password: string
   ): Promise<AuthenticatedSession> => {
     const cleanUsername = username.trim();
-    if (!cleanUsername || !password) {
+    if (!cleanUsername || !password.trim()) {
       throw new Error("يرجى إدخال اسم المستخدم وكلمة المرور.");
     }
     return invoke<AuthenticatedSession>("authenticate_user", {
