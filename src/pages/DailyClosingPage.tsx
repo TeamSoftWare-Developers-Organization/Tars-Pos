@@ -38,11 +38,14 @@ interface ActiveDailyClosingSaleItem {
 
 interface ActiveDailyClosingSnapshot {
   dailyClosingId: number;
+  status?: string;
   openingCash: string;
   cashIn: string;
   cashOut: string;
   expectedTransfer: string;
   expectedCredit: string;
+  actualCashCounted?: string | null;
+  closedNotes?: string | null;
   totalSalesAmount: string;
   invoicesCount: number;
   sales: ActiveDailyClosingSaleItem[];
@@ -70,13 +73,25 @@ function normalizeNonNegativeCashVariances(
   const expCashNum = Math.abs(Number.parseFloat(v.expectedCash || "0") || 0);
   const actCashNum = Number.parseFloat(v.actualCash || "0") || 0;
   const cashVarNum = actCashNum - expCashNum;
-  const transVarNum = Number.parseFloat(v.transferVariance || "0") || 0;
-  const credVarNum = Number.parseFloat(v.creditVariance || "0") || 0;
+
+  const expTransNum = Number.parseFloat(v.expectedTransfer || "0") || 0;
+  const actTransNum = Number.parseFloat(v.actualTransfer || "0") || 0;
+  const transVarNum = actTransNum - expTransNum;
+
+  const expCredNum = Number.parseFloat(v.expectedCredit || "0") || 0;
+  const actCredNum = Number.parseFloat(v.actualCredit || "0") || 0;
+  const credVarNum = actCredNum - expCredNum;
 
   return {
-    ...v,
     expectedCash: expCashNum.toFixed(2),
+    actualCash: actCashNum.toFixed(2),
     cashVariance: cashVarNum.toFixed(2),
+    expectedTransfer: expTransNum.toFixed(2),
+    actualTransfer: actTransNum.toFixed(2),
+    transferVariance: transVarNum.toFixed(2),
+    expectedCredit: expCredNum.toFixed(2),
+    actualCredit: actCredNum.toFixed(2),
+    creditVariance: credVarNum.toFixed(2),
     hasAnyVariance:
       Math.abs(cashVarNum) > 0.001 ||
       Math.abs(transVarNum) > 0.001 ||
@@ -127,6 +142,7 @@ function localDecimalFallback(
 function formatInvoiceStatus(status: string): { label: string; cls: string } {
   switch (status) {
     case "paid":
+    case "completed":
       return {
         label: "مدفوعة بالكامل",
         cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
@@ -156,6 +172,7 @@ function formatInvoiceStatus(status: string): { label: string; cls: string } {
 
 export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) {
   const [dailyClosingId, setDailyClosingId] = useState<number | null>(null);
+  const [snapshotStatus, setSnapshotStatus] = useState<string>("open");
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [totalSalesAmount, setTotalSalesAmount] = useState("0.00");
   const [salesList, setSalesList] = useState<ActiveDailyClosingSaleItem[]>([]);
@@ -189,6 +206,7 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
       );
 
       setDailyClosingId(snapshot.dailyClosingId);
+      setSnapshotStatus(snapshot.status ?? "open");
       setOpeningCash(snapshot.openingCash);
       setCashIn(snapshot.cashIn);
       setCashOut(snapshot.cashOut);
@@ -203,7 +221,14 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
           (Number.parseFloat(snapshot.cashOut) || 0)
       );
 
-      setActualCash(expectedCashNum.toFixed(2));
+      if (snapshot.status === "closed_today" && snapshot.actualCashCounted) {
+        setActualCash(snapshot.actualCashCounted);
+      } else {
+        setActualCash(expectedCashNum.toFixed(2));
+      }
+      if (snapshot.status === "closed_today" && snapshot.closedNotes) {
+        setNotes(snapshot.closedNotes);
+      }
       setActualTransfer(snapshot.expectedTransfer);
       setActualCredit(snapshot.expectedCredit);
     } catch (err) {
@@ -266,7 +291,7 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      if (dailyClosingId !== null) {
+      if (dailyClosingId !== null && snapshotStatus !== "closed_today") {
         await invokeTauriCommand<DailyClosingSummary>("close_daily_shift", {
           dailyClosingId,
           actualCashCounted: actualCash,
@@ -288,9 +313,9 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
       }
 
       setStatusMsg(
-        `تم اعتماد وحفظ إغلاق اليومية بنجاح (فرق الكاش: ${variances.cashVariance} | فرق التحويل: ${variances.transferVariance} | فرق الآجل: ${variances.creditVariance})${backupMessage}`
+        `تم اعتماد وحفظ إغلاق اليومية بنجاح (فرق الكاش: ${variances.cashVariance} | فرق التحويل: ${variances.transferVariance} | فرق الآجل: ${variances.creditVariance})${backupMessage} — يمكنك الآن طباعة التقرير المعتمد أدناه.`
       );
-      setNotes("");
+      setSnapshotStatus("closed_today");
       onClosingCompleted?.();
       await loadLiveDailyClosingSnapshot();
     } catch (err) {
@@ -618,10 +643,13 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
                 openingCash,
                 cashIn,
                 cashOut,
+                totalSalesAmount,
+                invoicesCount: salesList.length,
+                sales: salesList,
                 variances,
                 notes,
               });
-              setTimeout(() => window.print(), 120);
+              setTimeout(() => window.print(), 150);
             }}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
           >
@@ -631,7 +659,7 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
 
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || snapshotStatus === "closed_today"}
             onClick={handleConfirmClosing}
             className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-3 text-sm font-extrabold text-white shadow hover:bg-amber-700 disabled:opacity-60"
           >
@@ -639,6 +667,8 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
             <span>
               {submitting
                 ? "جاري الاعتماد وأخذ نسخة احتياطية..."
+                : snapshotStatus === "closed_today"
+                ? "تم اعتماد إغلاق اليومية (جاهز للطباعة)"
                 : "اعتماد إغلاق اليومية وأخذ نسخة احتياطية"}
             </span>
           </button>

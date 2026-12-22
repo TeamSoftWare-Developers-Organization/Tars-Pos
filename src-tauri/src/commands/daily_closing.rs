@@ -33,6 +33,10 @@ pub struct DailyClosingSummary {
     pub closed_at: Option<String>,
 }
 
+fn fmt_dec2(d: Decimal) -> String {
+    format!("{:.2}", d.round_dp(2))
+}
+
 /// دالة حساب معادلة إغلاق اليومية وفصل الكاش عن التحويل والبطاقات بدقة عشرية
 pub fn compute_closing_math(
     daily_closing_id: i32,
@@ -60,21 +64,21 @@ pub fn compute_closing_math(
     DailyClosingSummary {
         daily_closing_id,
         business_date: None,
-        opening_cash_balance: opening_cash.round_dp(2).to_string(),
-        cash_sales_inflow: cash_sales.round_dp(2).to_string(),
-        cash_receipts_inflow: cash_receipts.round_dp(2).to_string(),
-        cash_expenses_outflow: cash_outflow.round_dp(2).to_string(),
+        opening_cash_balance: fmt_dec2(opening_cash),
+        cash_sales_inflow: fmt_dec2(cash_sales),
+        cash_receipts_inflow: fmt_dec2(cash_receipts),
+        cash_expenses_outflow: fmt_dec2(cash_outflow),
         transport_expenses_cash: "0.00".to_string(),
         sales_returns_cash: "0.00".to_string(),
         sales_returns_bank: "0.00".to_string(),
-        expected_cash_in_drawer: metrics.expected_cash.to_string(),
-        actual_cash_counted: actual_cash_counted.map(|c| c.round_dp(2).to_string()),
-        cash_difference: metrics.cash_variance.map(|d| d.to_string()),
-        bank_transfer_total: bank_transfer_total.to_string(),
-        bank_receipts_inflow: bank_receipts.round_dp(2).to_string(),
-        card_payments_total: card_payments_total.round_dp(2).to_string(),
-        total_non_cash: total_non_cash.to_string(),
-        total_revenue_all_channels: total_revenue.to_string(),
+        expected_cash_in_drawer: fmt_dec2(metrics.expected_cash),
+        actual_cash_counted: actual_cash_counted.map(fmt_dec2),
+        cash_difference: metrics.cash_variance.map(fmt_dec2),
+        bank_transfer_total: fmt_dec2(bank_transfer_total),
+        bank_receipts_inflow: fmt_dec2(bank_receipts),
+        card_payments_total: fmt_dec2(card_payments_total),
+        total_non_cash: fmt_dec2(total_non_cash),
+        total_revenue_all_channels: fmt_dec2(total_revenue),
         status: status.to_string(),
         opened_at: None,
         closed_at: None,
@@ -110,6 +114,30 @@ pub async fn calculate_daily_closing_db(
     let closed_at: Option<String> = shift_row.get(3);
     let business_date: Option<String> = shift_row.get(4);
     let opening_cash = Decimal::from_str(&opening_str).unwrap_or(dec!(0));
+
+    // إذا كانت اليومية مفتوحة ويوجد سجل مفتوح مكرر آخر، وحّد الحركات عليها لمنع ضياع أي مبيعات
+    if current_status == "open" {
+        for tbl in [
+            "sales_invoices",
+            "treasury_transactions",
+            "customer_receipts",
+            "sales_returns",
+            "transport_expenses",
+            "journal_entries",
+        ] {
+            let sql = format!(
+                "UPDATE {} SET daily_closing_id = $1 WHERE daily_closing_id IN (SELECT id FROM daily_closings WHERE status = 'open' AND id <> $1)",
+                tbl
+            );
+            let _ = client.execute(&sql, &[&daily_closing_id]).await;
+        }
+        let _ = client
+            .execute(
+                "DELETE FROM daily_closings WHERE status = 'open' AND id <> $1",
+                &[&daily_closing_id],
+            )
+            .await;
+    }
 
     // 2. حساب مقبوضات فواتير المبيعات خلال اليومية (دون تكرار سندات القبض التي تُجمع في الخطوة 2.1)
     let payment_rows = client
@@ -394,52 +422,28 @@ pub struct ActiveDailyClosingSaleItem {
 #[serde(rename_all = "camelCase")]
 pub struct ActiveDailyClosingSnapshot {
     pub daily_closing_id: i32,
+    pub status: String, // "open" | "closed_today"
     pub opening_cash: String,
     pub cash_in: String,
     pub cash_out: String,
     pub expected_transfer: String,
     pub expected_credit: String,
+    pub actual_cash_counted: Option<String>,
+    pub closed_notes: Option<String>,
     pub total_sales_amount: String,
     pub invoices_count: usize,
     pub sales: Vec<ActiveDailyClosingSaleItem>,
 }
 
-/// جلب بيانات اليومية المفتوحة حالياً مع إجماليات الكاش والتحويل والآجل وقائمة فواتير البيع الحقيقية
-pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosingSnapshot, String> {
-    let client = connect_db().await?;
-    ensure_accounting_schema(&client).await?;
-
-    let local_today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    // 1. جلب اليومية المفتوحة أو إنشاء واحدة تلقائياً بتاريخ اليوم المحلي
-    let shift_row = match client
-        .query_opt(
-            "SELECT id, opening_cash_balance::text, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
-             FROM daily_closings
-             WHERE status = 'open'
-             ORDER BY id DESC LIMIT 1",
-            &[],
-        )
-        .await
-        .map_err(|e| format!("فشل جلب اليومية المفتوحة: {}", e))?
-    {
-        Some(row) => row,
-        None => client
-            .query_one(
-                "INSERT INTO daily_closings (business_date, opening_cash_balance, status)
-                 VALUES ($1, 0.00, 'open')
-                 RETURNING id, opening_cash_balance::text, business_date",
-                &[&local_today],
-            )
-            .await
-            .map_err(|e| format!("فشل إنشاء سجل يومية مفتوحة: {}", e))?,
-    };
-
-    let daily_closing_id: i32 = shift_row.get(0);
-    let opening_cash_str: String = shift_row.get(1);
-    let active_bdate: String = shift_row.get(2);
-    let opening_cash = Decimal::from_str(&opening_cash_str).unwrap_or(dec!(0));
-
-    // 2. تجميع المقبوضات الفعلية في اليومية (مبيعات + سندات قبض) مفصولة بين الكاش والتحويل/البطاقات
+async fn collect_closing_snapshot_for_id(
+    client: &tokio_postgres::Client,
+    daily_closing_id: i32,
+    status_label: &str,
+    opening_cash: Decimal,
+    active_bdate: &str,
+    actual_cash_counted: Option<String>,
+    closed_notes: Option<String>,
+) -> Result<ActiveDailyClosingSnapshot, String> {
     let inflow_rows = client
         .query(
             "SELECT COALESCE(pm.code, CASE WHEN ta.type = 'cash_box' THEN 'cash' ELSE 'bank_transfer' END) AS code,
@@ -467,7 +471,6 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
         }
     }
 
-    // 3. تجميع المصروفات والمرتجعات النقدية الخارجة من درج الكاش خلال اليومية
     let outflow_row = client
         .query_one(
             "SELECT COALESCE(SUM(tt.amount), 0)::text
@@ -482,7 +485,6 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
         .map_err(|e| format!("فشل تجميع مصروفات الكاش لليومية: {}", e))?;
     let cash_out = Decimal::from_str(&outflow_row.get::<_, String>(0)).unwrap_or(dec!(0));
 
-    // 4. جلب فواتير البيع المسجلة خلال اليومية الحالية وحساب الآجل وإجمالي المبيعات
     let sale_rows = client
         .query(
             "SELECT si.id,
@@ -512,32 +514,188 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
         let remaining_str: String = row.get(5);
         let status: String = row.get(6);
 
+        let total_dec = Decimal::from_str(&total_str).unwrap_or(dec!(0));
+        let paid_dec = Decimal::from_str(&paid_str).unwrap_or(dec!(0));
+        let rem_dec = Decimal::from_str(&remaining_str).unwrap_or(dec!(0));
+
         if status != "cancelled" {
-            total_sales_amount += Decimal::from_str(&total_str).unwrap_or(dec!(0));
-            expected_credit += Decimal::from_str(&remaining_str).unwrap_or(dec!(0));
+            total_sales_amount += total_dec;
+            expected_credit += rem_dec;
         }
 
         sales.push(ActiveDailyClosingSaleItem {
             id: row.get(0),
             invoice_number: row.get(1),
             customer_name: row.get(2),
-            total_amount: total_str,
-            paid_amount: paid_str,
-            remaining_amount: remaining_str,
+            total_amount: fmt_dec2(total_dec),
+            paid_amount: fmt_dec2(paid_dec),
+            remaining_amount: fmt_dec2(rem_dec),
             status,
             created_at: row.get(7),
         });
     }
 
+    // في حال وجدت مبيعات مسجلة على اليومية بدون سجل حركة في treasury_transactions، استخدم المدفوع الفعلي للفواتير كحد أدنى
+    if cash_in == dec!(0) && expected_transfer == dec!(0) && !sales.is_empty() {
+        let paid_sum: Decimal = sales
+            .iter()
+            .filter(|s| s.status != "cancelled")
+            .filter_map(|s| Decimal::from_str(&s.paid_amount).ok())
+            .sum();
+        if paid_sum > dec!(0) {
+            cash_in = paid_sum;
+        }
+    }
+
     Ok(ActiveDailyClosingSnapshot {
         daily_closing_id,
-        opening_cash: opening_cash.round_dp(2).to_string(),
-        cash_in: cash_in.round_dp(2).to_string(),
-        cash_out: cash_out.round_dp(2).to_string(),
-        expected_transfer: expected_transfer.round_dp(2).to_string(),
-        expected_credit: expected_credit.round_dp(2).to_string(),
-        total_sales_amount: total_sales_amount.round_dp(2).to_string(),
+        status: status_label.to_string(),
+        opening_cash: fmt_dec2(opening_cash),
+        cash_in: fmt_dec2(cash_in),
+        cash_out: fmt_dec2(cash_out),
+        expected_transfer: fmt_dec2(expected_transfer),
+        expected_credit: fmt_dec2(expected_credit),
+        actual_cash_counted: actual_cash_counted
+            .and_then(|s| Decimal::from_str(&s).ok())
+            .map(fmt_dec2),
+        closed_notes,
+        total_sales_amount: fmt_dec2(total_sales_amount),
         invoices_count: sales.len(),
         sales,
     })
+}
+
+/// جلب بيانات اليومية المفتوحة حالياً (أو آخر يومية مغلقة لليوم إذا لم تُسجل عمليات جديدة بعدها) مع توحيد أي سجلات مفتوحة مكررة
+pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosingSnapshot, String> {
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await?;
+
+    let local_today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+    // 1. جلب اليومية المفتوحة (مع تفضيل السجل الذي يحتوي عمليات فعلية وتوحيد السجلات المفتوحة المكررة)
+    let shift_row = match client
+        .query_opt(
+            "SELECT dc.id,
+                    dc.opening_cash_balance::text,
+                    COALESCE(dc.business_date, to_char(dc.opened_at, 'YYYY-MM-DD'))
+             FROM daily_closings dc
+             WHERE dc.status = 'open'
+             ORDER BY (SELECT COUNT(*) FROM sales_invoices si WHERE si.daily_closing_id = dc.id) DESC,
+                      (SELECT COUNT(*) FROM treasury_transactions tt WHERE tt.daily_closing_id = dc.id) DESC,
+                      dc.id ASC
+             LIMIT 1",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("فشل جلب اليومية المفتوحة: {}", e))?
+    {
+        Some(row) => row,
+        None => client
+            .query_one(
+                "INSERT INTO daily_closings (business_date, opening_cash_balance, status)
+                 VALUES ($1, 0.00, 'open')
+                 RETURNING id, opening_cash_balance::text, business_date",
+                &[&local_today],
+            )
+            .await
+            .map_err(|e| format!("فشل إنشاء سجل يومية مفتوحة: {}", e))?,
+    };
+
+    let daily_closing_id: i32 = shift_row.get(0);
+    let opening_cash_str: String = shift_row.get(1);
+    let active_bdate: String = shift_row.get(2);
+    let opening_cash = Decimal::from_str(&opening_cash_str).unwrap_or(dec!(0));
+
+    // توحيد أي سجلات مفتوحة مكررة أخرى على نفس اليومية النشطة حتى لا تضيع أي عملية بيع أو خزينة
+    for tbl in [
+        "sales_invoices",
+        "treasury_transactions",
+        "customer_receipts",
+        "sales_returns",
+        "transport_expenses",
+        "journal_entries",
+    ] {
+        let sql = format!(
+            "UPDATE {} SET daily_closing_id = $1 WHERE daily_closing_id IN (SELECT id FROM daily_closings WHERE status = 'open' AND id <> $1)",
+            tbl
+        );
+        let _ = client.execute(&sql, &[&daily_closing_id]).await;
+    }
+    let _ = client
+        .execute(
+            "DELETE FROM daily_closings WHERE status = 'open' AND id <> $1",
+            &[&daily_closing_id],
+        )
+        .await;
+
+    let open_snapshot = collect_closing_snapshot_for_id(
+        &client,
+        daily_closing_id,
+        "open",
+        opening_cash,
+        &active_bdate,
+        None,
+        None,
+    )
+    .await?;
+
+    // 2. إذا كانت اليومية المفتوحة الجديدة فارغة تماماً (0 مبيعات و0 حركات) ولكن المستخدم أغلق يومية اليوم بالفعل،
+    // أعرض بيانات يومية اليوم المغلقة حتى تعمل طباعة التقرير بعد الاعتماد مباشرةً بدلاً من طباعة أصفار!
+    let open_is_empty = open_snapshot.invoices_count == 0
+        && open_snapshot.cash_in == "0.00"
+        && open_snapshot.cash_out == "0.00"
+        && open_snapshot.expected_transfer == "0.00";
+
+    if open_is_empty {
+        if let Some(closed_row) = client
+            .query_opt(
+                "SELECT dc.id,
+                        dc.opening_cash_balance::text,
+                        COALESCE(dc.business_date, to_char(dc.opened_at, 'YYYY-MM-DD')),
+                        dc.actual_cash_counted::text,
+                        dc.notes
+                 FROM daily_closings dc
+                 WHERE dc.status = 'closed'
+                   AND (
+                        COALESCE(dc.business_date, to_char(dc.opened_at, 'YYYY-MM-DD')) = $1
+                        OR to_char(dc.closed_at, 'YYYY-MM-DD') = $1
+                   )
+                 ORDER BY dc.id DESC
+                 LIMIT 1",
+                &[&local_today],
+            )
+            .await
+            .ok()
+            .flatten()
+        {
+            let closed_id: i32 = closed_row.get(0);
+            let closed_opening_str: String = closed_row.get(1);
+            let closed_bdate: String = closed_row.get(2);
+            let closed_actual: Option<String> = closed_row.get(3);
+            let closed_notes: Option<String> = closed_row.get(4);
+            let closed_opening = Decimal::from_str(&closed_opening_str).unwrap_or(dec!(0));
+
+            if let Ok(closed_snapshot) = collect_closing_snapshot_for_id(
+                &client,
+                closed_id,
+                "closed_today",
+                closed_opening,
+                &closed_bdate,
+                closed_actual,
+                closed_notes,
+            )
+            .await
+            {
+                if closed_snapshot.invoices_count > 0
+                    || closed_snapshot.cash_in != "0.00"
+                    || closed_snapshot.cash_out != "0.00"
+                    || closed_snapshot.expected_transfer != "0.00"
+                {
+                    return Ok(closed_snapshot);
+                }
+            }
+        }
+    }
+
+    Ok(open_snapshot)
 }
