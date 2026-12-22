@@ -4,7 +4,6 @@ import type { PosBootstrapData } from "./tauri-types";
 import { getPosBootstrapData } from "./services/tauriApi";
 import type { AuthenticatedSession } from "./services/auth.service";
 import {
-  DEV_ADMIN_SESSION,
   LoginScreen,
   SessionLockOverlay,
 } from "./components/auth/AuthSessionGate";
@@ -90,13 +89,14 @@ export function App() {
     username: string,
     password: string
   ): Promise<AuthenticatedSession> => {
-    if (!username.trim() || !password) {
+    const cleanUsername = username.trim();
+    if (!cleanUsername || !password) {
       throw new Error("يرجى إدخال اسم المستخدم وكلمة المرور.");
     }
-    return {
-      ...DEV_ADMIN_SESSION,
-      username: username.trim().toLowerCase(),
-    };
+    return invoke<AuthenticatedSession>("authenticate_user", {
+      username: cleanUsername,
+      password,
+    });
   };
 
   if (!licenseOk) {

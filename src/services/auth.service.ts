@@ -117,8 +117,7 @@ export async function loginWithCredentials(
       passwordHash: user.passwordHash,
     });
   } else {
-    // مسار احتياطي لبيئة التطوير بدون Tauri
-    valid = user.passwordHash === password;
+    valid = false;
   }
 
   if (!valid) {

@@ -144,6 +144,25 @@ pub async fn calculate_daily_closing_db(
         }
     }
 
+    // 2.05 تجميع إجمالي المبيعات والآجل من فواتير المبيعات الفعلية (باستثناء الملغاة فقط)
+    let local_date_fallback = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let target_bdate = business_date.as_deref().unwrap_or(&local_date_fallback);
+    let inv_agg_row = client
+        .query_one(
+            "SELECT COALESCE(SUM(total_amount), 0)::text,
+                    COALESCE(SUM(remaining_amount), 0)::text
+             FROM sales_invoices
+             WHERE (daily_closing_id = $1 OR (daily_closing_id IS NULL AND to_char(created_at, 'YYYY-MM-DD') = $2))
+               AND status::text != 'cancelled'",
+            &[&daily_closing_id, &target_bdate],
+        )
+        .await
+        .map_err(|e| format!("خطأ في تجميع فواتير المبيعات: {}", e))?;
+    let invoices_total_sales =
+        Decimal::from_str(&inv_agg_row.get::<_, String>(0)).unwrap_or(dec!(0));
+    let credit_sales_total =
+        Decimal::from_str(&inv_agg_row.get::<_, String>(1)).unwrap_or(dec!(0));
+
     // 2.1 حساب سندات قبض العملاء مفصولة (كاش للدرج vs تحويل بنكي)
     let receipt_rows = client
         .query(
@@ -255,6 +274,8 @@ pub async fn calculate_daily_closing_db(
         counted_dec,
         final_status,
     );
+    let computed_all_channels = (cash_inflow + bank_transfer_total + card_payments_total + credit_sales_total).round_dp(2);
+    summary.total_revenue_all_channels = invoices_total_sales.max(computed_all_channels).round_dp(2).to_string();
     summary.cash_expenses_outflow = pure_cash_expenses.round_dp(2).to_string();
     summary.transport_expenses_cash = transport_expenses_cash.round_dp(2).to_string();
     summary.sales_returns_cash = sales_returns_cash.round_dp(2).to_string();
@@ -388,10 +409,11 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
     let client = connect_db().await?;
     ensure_accounting_schema(&client).await?;
 
-    // 1. جلب اليومية المفتوحة أو إنشاء واحدة تلقائياً (بدون نظام ورديات)
+    let local_today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    // 1. جلب اليومية المفتوحة أو إنشاء واحدة تلقائياً بتاريخ اليوم المحلي
     let shift_row = match client
         .query_opt(
-            "SELECT id, opening_cash_balance::text
+            "SELECT id, opening_cash_balance::text, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD'))
              FROM daily_closings
              WHERE status = 'open'
              ORDER BY id DESC LIMIT 1",
@@ -403,10 +425,10 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
         Some(row) => row,
         None => client
             .query_one(
-                "INSERT INTO daily_closings (opening_cash_balance, status)
-                 VALUES (0.00, 'open')
-                 RETURNING id, opening_cash_balance::text",
-                &[],
+                "INSERT INTO daily_closings (business_date, opening_cash_balance, status)
+                 VALUES ($1, 0.00, 'open')
+                 RETURNING id, opening_cash_balance::text, business_date",
+                &[&local_today],
             )
             .await
             .map_err(|e| format!("فشل إنشاء سجل يومية مفتوحة: {}", e))?,
@@ -414,6 +436,7 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
 
     let daily_closing_id: i32 = shift_row.get(0);
     let opening_cash_str: String = shift_row.get(1);
+    let active_bdate: String = shift_row.get(2);
     let opening_cash = Decimal::from_str(&opening_cash_str).unwrap_or(dec!(0));
 
     // 2. تجميع المقبوضات الفعلية في اليومية (مبيعات + سندات قبض) مفصولة بين الكاش والتحويل/البطاقات
@@ -472,9 +495,9 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
                     si.created_at::text
              FROM sales_invoices si
              LEFT JOIN customers c ON c.id = si.customer_id
-             WHERE si.daily_closing_id = $1
+             WHERE (si.daily_closing_id = $1 OR (si.daily_closing_id IS NULL AND to_char(si.created_at, 'YYYY-MM-DD') = $2))
              ORDER BY si.id DESC",
-            &[&daily_closing_id],
+            &[&daily_closing_id, &active_bdate],
         )
         .await
         .map_err(|e| format!("فشل جلب فواتير مبيعات اليومية: {}", e))?;

@@ -9,7 +9,9 @@ use commands::ai_engine::{
     run_ai_engine_async, run_ai_engine_with_resource_dir_async, AiEngineRunResult,
     RunAiEngineRequest,
 };
-use commands::auth::{hash_password_impl, verify_password_impl};
+use commands::auth::{
+    authenticate_user_db, hash_password_impl, verify_password_impl, AuthenticatedUserSession,
+};
 use commands::backup::{
     restore_database_backup_safe, RestoreBackupRequest, RestoreBackupResult,
 };
@@ -210,6 +212,14 @@ pub async fn verify_password(password: String, password_hash: String) -> Result<
     tokio::task::spawn_blocking(move || verify_password_impl(&password, &password_hash))
         .await
         .map_err(|e| format!("خطأ في خيط التحقق من كلمة المرور: {}", e))?
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn authenticate_user(
+    username: String,
+    password: String,
+) -> Result<AuthenticatedUserSession, String> {
+    authenticate_user_db(username, password).await
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -527,6 +537,7 @@ pub fn run() {
             tauri_commands::print_raw_receipt_linux,
             tauri_commands::hash_password,
             tauri_commands::verify_password,
+            tauri_commands::authenticate_user,
             tauri_commands::create_sales_return,
             tauri_commands::create_purchase_return,
             tauri_commands::get_returns_bootstrap_data,
