@@ -432,10 +432,15 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
         "postgresql" => {
             let file_path = backup_dir.join(format!("{}_pg_{}.sql", safe_name, timestamp));
             let _ = dotenvy::dotenv();
+            let normalized_host = host
+                .as_deref()
+                .map(str::trim)
+                .map(|h| if h.eq_ignore_ascii_case("localhost") { "127.0.0.1" } else { h });
+
             let mut cmd = new_hidden_tokio_command("pg_dump");
-            if let (Some(h), Some(db)) = (host.as_deref(), db_name.as_deref()) {
-                if !h.trim().is_empty() && !db.trim().is_empty() {
-                    cmd.arg("-h").arg(h.trim());
+            if let (Some(h), Some(db)) = (normalized_host, db_name.as_deref()) {
+                if !h.is_empty() && !db.trim().is_empty() {
+                    cmd.arg("-h").arg(h);
                     if let Some(p) = port {
                         cmd.arg("-p").arg(p.to_string());
                     }
@@ -455,7 +460,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 return Err("بيانات الاتصال بقاعدة بيانات PostgreSQL غير مكتملة.".to_string());
             }
 
-            let output = cmd
+            let mut output = cmd
                 .arg("--format=plain")
                 .arg("--no-owner")
                 .arg("--no-privileges")
@@ -464,6 +469,35 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 .output()
                 .await
                 .map_err(|e| format!("تعذر تشغيل pg_dump: {}", e))?;
+
+            // مسار احتياطي تلقائي: إذا كان البروفايل المحلي مسجلاً باسم مستخدم قديم (مثل postgres بدلاً من tars_user)، أعد المحاولة بمستخدم tars_user أو DATABASE_URL
+            if !output.status.success() {
+                let is_local_tars = normalized_host
+                    .map(|h| h == "127.0.0.1" || h.is_empty())
+                    .unwrap_or(true)
+                    && db_name
+                        .as_deref()
+                        .map(|d| d.trim() == "tars_pos_db" || d.trim().is_empty())
+                        .unwrap_or(true);
+
+                if is_local_tars {
+                    if let Ok(url) = env::var("DATABASE_URL") {
+                        if let Ok(retry_out) = new_hidden_tokio_command("pg_dump")
+                            .arg("--dbname")
+                            .arg(url)
+                            .arg("--format=plain")
+                            .arg("--no-owner")
+                            .arg("--no-privileges")
+                            .arg("--file")
+                            .arg(&file_path)
+                            .output()
+                            .await
+                        {
+                            output = retry_out;
+                        }
+                    }
+                }
+            }
 
             if !output.status.success() {
                 let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();

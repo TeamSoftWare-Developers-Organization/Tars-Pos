@@ -24,10 +24,10 @@ export const BackupManagerScreen: React.FC = () => {
   const [dbType, setDbType] = useState<"postgresql" | "sqlite" | "mysql">(
     "postgresql"
   );
-  const [host, setHost] = useState("localhost");
+  const [host, setHost] = useState("127.0.0.1");
   const [port, setPort] = useState("5432");
   const [databaseName, setDatabaseName] = useState("tars_pos_db");
-  const [username, setUsername] = useState("postgres");
+  const [username, setUsername] = useState("tars_user");
   const [password, setPassword] = useState("");
   const [sqliteFilePath, setSqliteFilePath] = useState("");
   const [backupDir, setBackupDir] = useState("./backups");
