@@ -1,9 +1,16 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Shield, UserPlus, Users } from "lucide-react";
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  type AuthenticatedSession,
   type RoleCode,
 } from "../services/auth.service";
+import {
+  createUserAccountApi,
+  listUserAuditLogs,
+  listUsers,
+  toggleUserActiveApi,
+} from "../services/tauriApi";
 import { UserAuditLogsSection } from "../components/auth/UserAuditLogsSection";
 
 export interface UserRowDto {
@@ -12,9 +19,11 @@ export interface UserRowDto {
   fullName: string;
   role: string;
   isActive: boolean;
+  permissions?: string[];
 }
 
 interface UsersAndRolesPageProps {
+  currentSession?: AuthenticatedSession | null;
   initialUsers?: UserRowDto[];
   onCreateUser?: (input: {
     username: string;
@@ -33,15 +42,8 @@ const ROLE_LABELS: Record<RoleCode, string> = {
 };
 
 export function UsersAndRolesPage({
-  initialUsers = [
-    {
-      id: 1,
-      username: "admin",
-      fullName: "مدير النظام",
-      role: "admin",
-      isActive: true,
-    },
-  ],
+  currentSession = null,
+  initialUsers = [],
   onCreateUser,
   onToggleUserActive,
 }: UsersAndRolesPageProps) {
@@ -54,6 +56,21 @@ export function UsersAndRolesPage({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  const loadUsersFromDb = useCallback(async () => {
+    try {
+      const rows = await listUsers();
+      setUsersList(rows);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : String(e2));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialUsers.length === 0) {
+      loadUsersFromDb();
+    }
+  }, [initialUsers.length, loadUsersFromDb]);
+
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -62,18 +79,25 @@ export function UsersAndRolesPage({
     try {
       const created = onCreateUser
         ? await onCreateUser({ username, fullName, password, role })
-        : {
-            id: Date.now(),
-            username: username.trim().toLowerCase(),
-            fullName: fullName.trim(),
-            role,
-            isActive: true,
-          };
-      setUsersList((prev) => [created, ...prev]);
+        : await createUserAccountApi(
+            {
+              username,
+              fullName,
+              password,
+              role,
+              permissions: DEFAULT_ROLE_PERMISSIONS[role] ?? [],
+            },
+            currentSession?.username
+          );
       setUsername("");
       setFullName("");
       setPassword("");
-      setMsg(`تم إنشاء حساب المستخدم "${created.username}" بنجاح.`);
+      setMsg(`تم إنشاء حساب المستخدم "${created.username}" وحفظ صلاحياته في قاعدة البيانات بنجاح.`);
+      if (!onCreateUser) {
+        await loadUsersFromDb();
+      } else {
+        setUsersList((prev) => [created, ...prev]);
+      }
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : String(e2));
     } finally {
@@ -83,15 +107,27 @@ export function UsersAndRolesPage({
 
   const handleToggle = async (u: UserRowDto) => {
     const nextState = !u.isActive;
+    setErr(null);
+    setMsg(null);
     try {
       if (onToggleUserActive) {
         await onToggleUserActive(u.id, nextState);
+        setUsersList((prev) =>
+          prev.map((row) =>
+            row.id === u.id ? { ...row, isActive: nextState } : row
+          )
+        );
+      } else {
+        const updated = await toggleUserActiveApi(
+          u.id,
+          nextState,
+          currentSession?.userId,
+          currentSession?.username
+        );
+        setUsersList((prev) =>
+          prev.map((row) => (row.id === u.id ? updated : row))
+        );
       }
-      setUsersList((prev) =>
-        prev.map((row) =>
-          row.id === u.id ? { ...row, isActive: nextState } : row
-        )
-      );
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : String(e2));
     }
@@ -193,7 +229,9 @@ export function UsersAndRolesPage({
                 <p className="text-xs text-slate-500">
                   الدور: {ROLE_LABELS[u.role as RoleCode] ?? u.role} | الصلاحيات:{" "}
                   {(
-                    DEFAULT_ROLE_PERMISSIONS[u.role as RoleCode] ?? []
+                    (u.permissions && u.permissions.length > 0
+                      ? u.permissions
+                      : DEFAULT_ROLE_PERMISSIONS[u.role as RoleCode]) ?? []
                   ).join(", ")}
                 </p>
               </div>
@@ -215,7 +253,19 @@ export function UsersAndRolesPage({
       </div>
 
       {/* سجل تدقيق حركات المستخدمين */}
-      <UserAuditLogsSection />
+      <UserAuditLogsSection
+        onRefresh={async (action, search) => {
+          const rows = await listUserAuditLogs(action, search);
+          return rows.map((r) => ({
+            id: r.id,
+            userId: r.userId,
+            username: r.username,
+            action: r.action,
+            details: r.details,
+            createdAt: new Date(r.createdAt),
+          }));
+        }}
+      />
     </div>
   );
 }

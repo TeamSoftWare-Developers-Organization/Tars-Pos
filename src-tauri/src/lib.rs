@@ -10,7 +10,9 @@ use commands::ai_engine::{
     RunAiEngineRequest,
 };
 use commands::auth::{
-    authenticate_user_db, hash_password_impl, verify_password_impl, AuthenticatedUserSession,
+    authenticate_user_db, create_user_db, hash_password_impl, list_user_audit_logs_db,
+    list_users_db, toggle_user_active_db, verify_password_impl, AuthenticatedUserSession,
+    CreateUserRequest, UserAuditLogDto, UserDto,
 };
 use commands::backup::{
     restore_database_backup_safe, RestoreBackupRequest, RestoreBackupResult,
@@ -220,6 +222,37 @@ pub async fn authenticate_user(
     password: String,
 ) -> Result<AuthenticatedUserSession, String> {
     authenticate_user_db(username, password).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn list_users() -> Result<Vec<UserDto>, String> {
+    list_users_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn create_user(
+    input: CreateUserRequest,
+    actor_username: Option<String>,
+) -> Result<UserDto, String> {
+    create_user_db(input, actor_username).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn toggle_user_active(
+    target_user_id: i32,
+    is_active: bool,
+    actor_user_id: Option<i32>,
+    actor_username: Option<String>,
+) -> Result<UserDto, String> {
+    toggle_user_active_db(target_user_id, is_active, actor_user_id, actor_username).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn list_user_audit_logs(
+    action: Option<String>,
+    search: Option<String>,
+) -> Result<Vec<UserAuditLogDto>, String> {
+    list_user_audit_logs_db(action, search).await
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -538,6 +571,10 @@ pub fn run() {
             tauri_commands::hash_password,
             tauri_commands::verify_password,
             tauri_commands::authenticate_user,
+            tauri_commands::list_users,
+            tauri_commands::create_user,
+            tauri_commands::toggle_user_active,
+            tauri_commands::list_user_audit_logs,
             tauri_commands::create_sales_return,
             tauri_commands::create_purchase_return,
             tauri_commands::get_returns_bootstrap_data,

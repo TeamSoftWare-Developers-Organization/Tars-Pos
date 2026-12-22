@@ -830,3 +830,85 @@ export async function resetAllOperationalData(
   }
   throw new Error("حذف جميع البيانات متاح فقط داخل تطبيق سطح المكتب Tauri.");
 }
+
+export interface TauriUserDto {
+  id: number;
+  username: string;
+  fullName: string;
+  role: string;
+  isActive: boolean;
+  permissions?: string[];
+}
+
+export interface TauriUserAuditLogDto {
+  id: number;
+  userId: number | null;
+  username: string;
+  action: string;
+  details: string | null;
+  createdAt: string;
+}
+
+export async function listUsers(): Promise<TauriUserDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<TauriUserDto[]>("list_users");
+  }
+  return [
+    {
+      id: 1,
+      username: "admin",
+      fullName: "مدير النظام",
+      role: "admin",
+      isActive: true,
+    },
+  ];
+}
+
+export async function createUserAccountApi(
+  input: {
+    username: string;
+    fullName: string;
+    password: string;
+    role: string;
+    permissions?: string[];
+  },
+  actorUsername?: string
+): Promise<TauriUserDto> {
+  if (isTauriRuntime()) {
+    return invoke<TauriUserDto>("create_user", {
+      input,
+      actorUsername: actorUsername ?? null,
+    });
+  }
+  throw new Error("إنشاء المستخدمين وحفظهم متاح داخل تطبيق سطح المكتب Tauri.");
+}
+
+export async function toggleUserActiveApi(
+  targetUserId: number,
+  isActive: boolean,
+  actorUserId?: number,
+  actorUsername?: string
+): Promise<TauriUserDto> {
+  if (isTauriRuntime()) {
+    return invoke<TauriUserDto>("toggle_user_active", {
+      targetUserId,
+      isActive,
+      actorUserId: actorUserId ?? null,
+      actorUsername: actorUsername ?? null,
+    });
+  }
+  throw new Error("تعديل حالة المستخدم متاح داخل تطبيق سطح المكتب Tauri.");
+}
+
+export async function listUserAuditLogs(
+  action?: string,
+  search?: string
+): Promise<TauriUserAuditLogDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<TauriUserAuditLogDto[]>("list_user_audit_logs", {
+      action: action ?? null,
+      search: search ?? null,
+    });
+  }
+  return [];
+}

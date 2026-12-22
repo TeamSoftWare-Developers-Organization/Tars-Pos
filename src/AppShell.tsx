@@ -511,7 +511,7 @@ export function AppShell({
               }}
             />
           ) : (
-            <UsersAndRolesPage />
+            <UsersAndRolesPage currentSession={session} />
           )}
         </main>
       </div>
