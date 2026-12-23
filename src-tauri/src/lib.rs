@@ -490,6 +490,13 @@ pub async fn reset_all_operational_data(
     reset_all_operational_data_db(admin_secret).await
 }
 
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pick_backup_file() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(commands::backup::pick_backup_file_blocking)
+        .await
+        .map_err(|e| format!("خطأ داخلي أثناء فتح مستعرض الملفات: {}", e))?
+}
+
 } // mod tauri_commands
 
 #[cfg(feature = "desktop")]
@@ -613,6 +620,7 @@ pub fn run() {
             tauri_commands::download_and_install_update,
             tauri_commands::restart_app,
             tauri_commands::reset_all_operational_data,
+            tauri_commands::pick_backup_file,
             licensing::check_app_license,
             licensing::activate_app_license,
         ])

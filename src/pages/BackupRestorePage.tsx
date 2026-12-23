@@ -51,8 +51,24 @@ export function BackupRestorePage({
   const [selectedFilePath, setSelectedFilePath] = useState("");
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleBrowseBackupFile = async () => {
+    setBrowsing(true);
+    setErrorMsg(null);
+    try {
+      const picked = await invokeTauri<string | null>("pick_backup_file");
+      if (picked && picked.trim()) {
+        setSelectedFilePath(picked.trim());
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBrowsing(false);
+    }
+  };
 
   const handleCreateBackup = async () => {
     setBusy(true);
@@ -167,13 +183,16 @@ export function BackupRestorePage({
                 placeholder="./backups/tars_pos_backup_YYYYMMDD_HHMMSS.sql"
                 className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
               />
-              <span
-                title="يمكن تفعيل مستعرض الملفات عبر @tauri-apps/plugin-dialog"
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              <button
+                type="button"
+                disabled={busy || browsing}
+                onClick={handleBrowseBackupFile}
+                title="تصفح واختيار ملف النسخة الاحتياطية (.sql أو .dump)"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-100/80 px-4 py-2 text-xs font-extrabold text-amber-950 shadow-sm transition hover:bg-amber-200 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70"
               >
                 <FolderOpen className="h-4 w-4" />
-                <span>.sql / .dump</span>
-              </span>
+                <span>{browsing ? "جاري الفتح..." : "تصفح"}</span>
+              </button>
             </div>
           </div>
 

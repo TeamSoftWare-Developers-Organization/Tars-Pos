@@ -199,6 +199,90 @@ pub async fn restore_database_backup_safe(
         .map_err(|e| format!("خطأ في خيط الاستعادة: {}", e))?
 }
 
+/// فتح نافذة اختيار ملف نسخة احتياطية (.sql / .dump / .tarsenc) وإرجاع المسار الكامل
+pub fn pick_backup_file_blocking() -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let initial_dir_script = match env::current_dir() {
+            Ok(cwd) => {
+                let backups_dir = cwd.join("backups");
+                if backups_dir.is_dir() {
+                    let escaped = backups_dir.to_string_lossy().replace('\'', "''");
+                    format!("$dlg.InitialDirectory = '{}';", escaped)
+                } else {
+                    String::new()
+                }
+            }
+            Err(_) => String::new(),
+        };
+
+        let ps_script = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+            Add-Type -AssemblyName System.Windows.Forms; \
+            $dlg = New-Object System.Windows.Forms.OpenFileDialog; \
+            $dlg.Title = 'Select Backup File (.sql / .dump)'; \
+            $dlg.Filter = 'Backup Files (*.sql;*.dump;*.tarsenc)|*.sql;*.dump;*.tarsenc|SQL Files (*.sql)|*.sql|Dump Files (*.dump)|*.dump|All Files (*.*)|*.*'; \
+            $dlg.CheckFileExists = $true; \
+            {} \
+            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Write($dlg.FileName) }}",
+            initial_dir_script
+        );
+
+        let mut cmd = Command::new("powershell.exe");
+        cmd.creation_flags(0x08000000);
+        let output = cmd
+            .args(["-NoProfile", "-STA", "-Command", &ps_script])
+            .output()
+            .map_err(|e| format!("تعذر فتح نافذة اختيار الملف: {}", e))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("فشل مستعرض الملفات: {}", stderr));
+        }
+
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(selected));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let output = Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title=اختر ملف النسخة الاحتياطية",
+                "--file-filter=Backup files | *.sql *.dump *.tarsenc",
+                "--file-filter=All files | *",
+            ])
+            .output()
+            .or_else(|_| {
+                Command::new("kdialog")
+                    .args([
+                        "--getopenfilename",
+                        ".",
+                        "*.sql *.dump *.tarsenc|Backup Files",
+                    ])
+                    .output()
+            })
+            .map_err(|e| format!("تعذر فتح مستعرض الملفات: {}", e))?;
+
+        if !output.status.success() {
+            return Ok(None);
+        }
+
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if selected.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(selected))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
