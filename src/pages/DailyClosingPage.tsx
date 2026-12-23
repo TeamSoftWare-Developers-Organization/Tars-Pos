@@ -287,6 +287,23 @@ export function DailyClosingPage({ onClosingCompleted }: DailyClosingPageProps) 
 
   const handleConfirmClosing = async () => {
     if (!variances) return;
+
+    const isDailyEmpty =
+      salesList.length === 0 &&
+      Math.abs(Number.parseFloat(cashIn || "0")) < 0.005 &&
+      Math.abs(Number.parseFloat(cashOut || "0")) < 0.005 &&
+      Math.abs(Number.parseFloat(expectedTransfer || "0")) < 0.005 &&
+      Math.abs(Number.parseFloat(expectedCredit || "0")) < 0.005 &&
+      Math.abs(Number.parseFloat(totalSalesAmount || "0")) < 0.005;
+
+    if (isDailyEmpty) {
+      setStatusMsg(null);
+      setErrorMsg(
+        "تنبيه: لا يمكن إغلاق يومية فارغة! لا توجد أي فواتير مبيعات أو مقبوضات أو مصروفات مسجلة في اليومية الحالية."
+      );
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     setStatusMsg(null);

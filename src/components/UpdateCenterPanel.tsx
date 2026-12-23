@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import packageJson from "../../package.json";
 import {
   AlertTriangle,
@@ -49,30 +50,83 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   const [liveOpenShift, setLiveOpenShift] = useState<OpenShiftDto | null>(
     openShift ?? null
   );
+  const [liveDailyHasActivity, setLiveDailyHasActivity] = useState<boolean>(false);
+  const [liveDailySalesCount, setLiveDailySalesCount] = useState<number>(0);
+  const [liveDailyTotalSales, setLiveDailyTotalSales] = useState<string>("0.00");
   const [checkingDaily, setCheckingDaily] = useState(false);
+
+  const checkLiveDailySnapshot = async () => {
+    const isTauri =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (!isTauri) {
+      return {
+        hasActivity: false,
+        salesCount: 0,
+        totalSales: "0.00",
+        status: liveOpenShift?.status ?? "closed",
+        dailyClosingId: liveOpenShift?.id ?? null,
+      };
+    }
+
+    const snapshot = await invoke<{
+      dailyClosingId: number | null;
+      status: string;
+      cashIn: string;
+      cashOut: string;
+      expectedTransfer: string;
+      expectedCredit: string;
+      totalSalesAmount: string;
+      sales: unknown[];
+    }>("get_active_daily_closing_snapshot");
+
+    const hasActivity =
+      snapshot.status === "open" &&
+      (snapshot.sales.length > 0 ||
+        Math.abs(Number.parseFloat(snapshot.cashIn || "0")) >= 0.005 ||
+        Math.abs(Number.parseFloat(snapshot.cashOut || "0")) >= 0.005 ||
+        Math.abs(Number.parseFloat(snapshot.expectedTransfer || "0")) >= 0.005 ||
+        Math.abs(Number.parseFloat(snapshot.expectedCredit || "0")) >= 0.005 ||
+        Math.abs(Number.parseFloat(snapshot.totalSalesAmount || "0")) >= 0.005);
+
+    setLiveDailyHasActivity(hasActivity);
+    setLiveDailySalesCount(snapshot.sales.length);
+    setLiveDailyTotalSales(snapshot.totalSalesAmount || "0.00");
+
+    return {
+      hasActivity,
+      salesCount: snapshot.sales.length,
+      totalSales: snapshot.totalSalesAmount || "0.00",
+      status: snapshot.status,
+      dailyClosingId: snapshot.dailyClosingId,
+    };
+  };
 
   useEffect(() => {
     setLiveOpenShift(openShift ?? null);
+    void checkLiveDailySnapshot().catch(() => {});
   }, [openShift]);
 
-  const hasOpenShift = liveOpenShift?.status === "open";
+  const hasOpenShift = liveOpenShift?.status === "open" && liveDailyHasActivity;
 
   const handleVerifyDailyStatus = async () => {
     setCheckingDaily(true);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const data = await getPosBootstrapData();
+      const [data, snap] = await Promise.all([
+        getPosBootstrapData(),
+        checkLiveDailySnapshot(),
+      ]);
       const latest = data.openShift ?? null;
       setLiveOpenShift(latest);
-      if (latest?.status === "open") {
+      if (latest?.status === "open" && snap.hasActivity) {
         setStatusMessage(
-          `تم التحقق من قاعدة البيانات: توجد فعلاً يومية مفتوحة حالياً (#${latest.id}) لم يتم إغلاقها بعد.`
+          `تم التحقق من قاعدة البيانات: توجد فعلاً يومية مفتوحة (#${snap.dailyClosingId ?? latest.id}) تحتوي على ${snap.salesCount} عملية بيع (إجمالي ${snap.totalSales}) لم يتم إغلاقها بعد.`
         );
       } else {
         setConfirmOpenShiftRestart(false);
         setStatusMessage(
-          "تم التحقق من قاعدة البيانات: جميع اليوميات مغلقة ولا توجد يومية مفتوحة حالياً."
+          "تم التحقق من قاعدة البيانات: لا توجد أي يومية مفتوحة تحتوي على عمليات بيع أو حركة مالية (اليومية فارغة أو مغلقة)، يمكنك التحديث بأمان."
         );
       }
     } catch (err) {
@@ -199,7 +253,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
             <div className="flex-1 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold">
-                  تنبيه حماية اليومية: توجد يومية مفتوحة حالياً (#{liveOpenShift?.id})
+                  تنبيه حماية اليومية: توجد يومية مفتوحة حالياً (#{liveOpenShift?.id}) — {liveDailySalesCount} عملية بيع (إجمالي {liveDailyTotalSales})
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
