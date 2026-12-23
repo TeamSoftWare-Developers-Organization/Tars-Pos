@@ -609,7 +609,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid auto-rows-fr grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {paginatedProducts.map((product) => {
               const qtyNum = Number(product.stockQuantity);
               const minNum = Number(product.minStockAlert);
@@ -621,9 +621,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   key={product.id}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="aspect-square flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                  className="aspect-square h-full w-full overflow-hidden flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
                 >
-                  <div>
+                  <div className="min-h-0 w-full flex-1 overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-1">
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                         {product.sku}
@@ -642,16 +642,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-slate-900 dark:text-white">
+                    <h3 className="mt-1.5 line-clamp-2 overflow-hidden text-xs font-bold leading-snug text-slate-900 dark:text-white">
                       {product.name}
                     </h3>
                     {Number(product.unitsPerBox) > 1 && (
-                      <p className="mt-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                      <p className="mt-0.5 truncate text-[10px] font-semibold text-sky-700 dark:text-sky-400">
                         صندوق = {product.unitsPerBox} {formatUnitLabel(product.unit)}
                       </p>
                     )}
                   </div>
-                  <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <div className="mt-auto flex w-full shrink-0 items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
                     <span className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
                       {product.sellingPrice} د.ل
                     </span>
