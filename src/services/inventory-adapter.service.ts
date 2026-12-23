@@ -62,12 +62,21 @@ export interface InventoryStockRow {
   quantity: string;
 }
 
+export interface InventoryPurchaseInvoiceItemRow {
+  productName: string;
+  sku: string;
+  quantity: string;
+  unitCost: string;
+  lineTotal: string;
+}
+
 export interface InventoryPurchaseInvoiceRow {
   id: number;
   invoiceNumber: string;
   supplierName: string;
   warehouseName: string;
   itemsSummary: string;
+  items?: InventoryPurchaseInvoiceItemRow[];
   totalAmount: string;
   paidAmount: string;
   remainingAmount: string;

@@ -1440,13 +1440,75 @@ export function InventoryWorkspacePage({
                   </div>
                 </div>
 
-                <div className="mb-6 rounded-lg border border-black p-4">
-                  <h3 className="mb-2 border-b border-black/30 pb-1.5 text-sm font-black">
-                    تفاصيل الأصناف المورّدة
+                <div className="mb-6">
+                  <h3 className="mb-2 text-sm font-black text-black">
+                    تفاصيل الأصناف المورّدة ({printingPurchaseInvoice.items?.length ?? 0})
                   </h3>
-                  <p className="text-sm font-semibold leading-relaxed text-black">
-                    {printingPurchaseInvoice.itemsSummary}
-                  </p>
+                  {printingPurchaseInvoice.items &&
+                  printingPurchaseInvoice.items.length > 0 ? (
+                    <table className="w-full border-collapse border border-black text-right text-sm">
+                      <thead>
+                        <tr className="bg-slate-100 text-black">
+                          <th className="w-12 border border-black px-2.5 py-2 text-center font-extrabold">
+                            م
+                          </th>
+                          <th className="border border-black px-3 py-2 font-extrabold">
+                            الصنف
+                          </th>
+                          <th className="w-28 border border-black px-2.5 py-2 text-center font-extrabold">
+                            الكمية
+                          </th>
+                          <th className="w-32 border border-black px-2.5 py-2 text-center font-extrabold">
+                            تكلفة الوحدة
+                          </th>
+                          <th className="w-36 border border-black px-2.5 py-2 text-left font-extrabold">
+                            الإجمالي
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {printingPurchaseInvoice.items.map((item, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black px-2.5 py-2 text-center font-mono">
+                              {idx + 1}
+                            </td>
+                            <td className="border border-black px-3 py-2 font-bold text-black">
+                              {item.productName}
+                              {item.sku ? (
+                                <span className="mr-1.5 font-mono text-xs font-normal text-gray-600">
+                                  ({item.sku})
+                                </span>
+                              ) : null}
+                            </td>
+                            <td
+                              dir="ltr"
+                              className="border border-black px-2.5 py-2 text-center font-mono"
+                            >
+                              {item.quantity}
+                            </td>
+                            <td
+                              dir="ltr"
+                              className="border border-black px-2.5 py-2 text-center font-mono"
+                            >
+                              {item.unitCost} د.ل
+                            </td>
+                            <td
+                              dir="ltr"
+                              className="border border-black px-2.5 py-2 text-left font-mono font-bold"
+                            >
+                              {item.lineTotal} د.ل
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="rounded-lg border border-black p-4">
+                      <p className="text-sm font-semibold leading-relaxed text-black">
+                        {printingPurchaseInvoice.itemsSummary}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 rounded-lg border-2 border-black p-4 text-sm">

@@ -70,12 +70,23 @@ pub struct InventoryStockDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InventoryPurchaseInvoiceItemDto {
+    pub product_name: String,
+    pub sku: String,
+    pub quantity: String,
+    pub unit_cost: String,
+    pub line_total: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InventoryPurchaseInvoiceDto {
     pub id: i32,
     pub invoice_number: String,
     pub supplier_name: String,
     pub warehouse_name: String,
     pub items_summary: String,
+    pub items: Vec<InventoryPurchaseInvoiceItemDto>,
     pub total_amount: String,
     pub paid_amount: String,
     pub remaining_amount: String,
@@ -313,19 +324,58 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
         .await
         .map_err(|e| format!("تعذر جلب فواتير المشتريات: {}", e))?;
 
+    let purchase_item_rows = client
+        .query(
+            "SELECT pii.purchase_invoice_id,
+                    COALESCE(p.name, 'صنف') AS product_name,
+                    COALESCE(p.sku, '') AS sku,
+                    pii.quantity::text,
+                    pii.unit_cost::text,
+                    pii.line_total::text
+             FROM purchase_invoice_items pii
+             LEFT JOIN products p ON p.id = pii.product_id
+             WHERE pii.purchase_invoice_id IN (
+                 SELECT id FROM purchase_invoices ORDER BY id DESC LIMIT 100
+             )
+             ORDER BY pii.id ASC",
+            &[],
+        )
+        .await
+        .unwrap_or_default();
+
+    let mut purchase_items_map: std::collections::HashMap<i32, Vec<InventoryPurchaseInvoiceItemDto>> =
+        std::collections::HashMap::new();
+    for ir in purchase_item_rows {
+        let inv_id: i32 = ir.get(0);
+        purchase_items_map
+            .entry(inv_id)
+            .or_default()
+            .push(InventoryPurchaseInvoiceItemDto {
+                product_name: ir.get(1),
+                sku: ir.get(2),
+                quantity: ir.get(3),
+                unit_cost: ir.get(4),
+                line_total: ir.get(5),
+            });
+    }
+
     let purchase_invoices = purchase_rows
         .into_iter()
-        .map(|r| InventoryPurchaseInvoiceDto {
-            id: r.get(0),
-            invoice_number: r.get(1),
-            supplier_name: r.get(2),
-            warehouse_name: r.get(3),
-            items_summary: r.get(4),
-            total_amount: r.get(5),
-            paid_amount: r.get(6),
-            remaining_amount: r.get(7),
-            status: r.get(8),
-            created_at: r.get(9),
+        .map(|r| {
+            let inv_id: i32 = r.get(0);
+            InventoryPurchaseInvoiceDto {
+                id: inv_id,
+                invoice_number: r.get(1),
+                supplier_name: r.get(2),
+                warehouse_name: r.get(3),
+                items_summary: r.get(4),
+                items: purchase_items_map.remove(&inv_id).unwrap_or_default(),
+                total_amount: r.get(5),
+                paid_amount: r.get(6),
+                remaining_amount: r.get(7),
+                status: r.get(8),
+                created_at: r.get(9),
+            }
         })
         .collect();
 
