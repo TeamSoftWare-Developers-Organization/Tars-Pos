@@ -20,6 +20,7 @@ pub struct InventoryProductDto {
     pub box_selling_price: Option<String>,
     pub min_stock_alert: String,
     pub category_id: Option<i32>,
+    pub category_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,7 +29,9 @@ pub struct InventoryCategoryDto {
     pub id: i32,
     pub name: String,
     pub description: Option<String>,
+    pub is_active: bool,
     pub products_count: i64,
+    pub items_count: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -189,11 +192,13 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
 
     let prod_rows = client
         .query(
-            "SELECT id, sku, barcode, oem_number, name, product_type::text, viscosity_grade, unit, \
-                    cost_price::text, selling_price::text, units_per_box::text, box_selling_price::text, min_stock_alert::text, category_id \
-             FROM products \
-             WHERE is_active = true \
-             ORDER BY id DESC",
+            "SELECT p.id, p.sku, p.barcode, p.oem_number, p.name, p.product_type::text, p.viscosity_grade, p.unit, \
+                    p.cost_price::text, p.selling_price::text, p.units_per_box::text, p.box_selling_price::text, p.min_stock_alert::text, \
+                    p.category_id, c.name \
+             FROM products p \
+             LEFT JOIN categories c ON c.id = p.category_id \
+             WHERE p.is_active = true \
+             ORDER BY p.id DESC",
             &[],
         )
         .await
@@ -216,6 +221,7 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
             box_selling_price: r.get(11),
             min_stock_alert: r.get(12),
             category_id: r.get(13),
+            category_name: r.get(14),
         })
         .collect();
 
@@ -323,28 +329,7 @@ pub async fn inventory_fetch_workspace_data_db() -> Result<InventoryWorkspaceDat
         })
         .collect();
 
-    let cat_rows = client
-        .query(
-            "SELECT c.id, c.name, c.description, \
-                    COUNT(p.id) FILTER (WHERE p.is_active = true) AS products_count \
-             FROM categories c \
-             LEFT JOIN products p ON p.category_id = c.id \
-             GROUP BY c.id, c.name, c.description \
-             ORDER BY c.id DESC",
-            &[],
-        )
-        .await
-        .map_err(|e| format!("تعذر جلب قائمة التصنيفات: {}", e))?;
-
-    let categories = cat_rows
-        .into_iter()
-        .map(|r| InventoryCategoryDto {
-            id: r.get(0),
-            name: r.get(1),
-            description: r.get(2),
-            products_count: r.get(3),
-        })
-        .collect();
+    let categories = inventory_list_categories_db().await?;
 
     Ok(InventoryWorkspaceDataDto {
         products,
@@ -479,6 +464,7 @@ pub async fn inventory_create_product_db(
         box_selling_price: row.get(11),
         min_stock_alert: row.get(12),
         category_id: row.get(13),
+        category_name: None,
     })
 }
 
@@ -884,6 +870,7 @@ pub async fn inventory_update_product_db(
         box_selling_price: row.get(11),
         min_stock_alert: row.get(12),
         category_id: row.get(13),
+        category_name: None,
     })
 }
 
@@ -897,6 +884,37 @@ pub async fn inventory_delete_product_db(product_id: i32) -> Result<bool, String
         .await
         .map_err(|e| format!("فشل حذف الصنف: {}", e))?;
     Ok(affected > 0)
+}
+
+pub async fn inventory_list_categories_db() -> Result<Vec<InventoryCategoryDto>, String> {
+    let client = connect_db().await?;
+    let cat_rows = client
+        .query(
+            "SELECT c.id, c.name, c.description, COALESCE(c.is_active, true) AS is_active, \
+                    COUNT(p.id) FILTER (WHERE p.is_active = true) AS items_count \
+             FROM categories c \
+             LEFT JOIN products p ON p.category_id = c.id \
+             GROUP BY c.id, c.name, c.description, c.is_active \
+             ORDER BY c.id DESC",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("تعذر جلب قائمة التصنيفات: {}", e))?;
+
+    Ok(cat_rows
+        .into_iter()
+        .map(|r| {
+            let cnt: i64 = r.get(4);
+            InventoryCategoryDto {
+                id: r.get(0),
+                name: r.get(1),
+                description: r.get(2),
+                is_active: r.get(3),
+                products_count: cnt,
+                items_count: cnt,
+            }
+        })
+        .collect())
 }
 
 pub async fn inventory_create_category_db(
@@ -915,7 +933,8 @@ pub async fn inventory_create_category_db(
     let client = connect_db().await?;
     let row = client
         .query_one(
-            "INSERT INTO categories (name, description) VALUES ($1, $2) RETURNING id, name, description",
+            "INSERT INTO categories (name, description, is_active) VALUES ($1, $2, true)
+             RETURNING id, name, description, is_active",
             &[&name, &desc_opt],
         )
         .await
@@ -925,7 +944,9 @@ pub async fn inventory_create_category_db(
         id: row.get(0),
         name: row.get(1),
         description: row.get(2),
+        is_active: row.get(3),
         products_count: 0,
+        items_count: 0,
     })
 }
 

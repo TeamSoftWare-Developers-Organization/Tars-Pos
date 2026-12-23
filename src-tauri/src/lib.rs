@@ -31,7 +31,8 @@ use commands::inventory::{
     inventory_conduct_periodic_count_db, inventory_create_category_db, inventory_create_product_db,
     inventory_create_purchase_invoice_db, inventory_create_supplier_db,
     inventory_delete_category_db, inventory_delete_product_db, inventory_fetch_workspace_data_db,
-    inventory_get_credit_purchase_statements_db, inventory_pay_purchase_invoice_db,
+    inventory_get_credit_purchase_statements_db, inventory_list_categories_db,
+    inventory_pay_purchase_invoice_db,
     inventory_update_product_db, ConductPeriodicInventoryInput, CreateCategoryInput,
     CreateProductInput, CreatePurchaseInvoiceInput, CreateSupplierInput, CreditPurchaseFilterInput,
     CreditPurchaseInvoiceDto, CreditPurchaseStatementsDto, InventoryCategoryDto,
@@ -405,6 +406,11 @@ pub async fn inventory_delete_product(product_id: i32) -> Result<bool, String> {
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn inventory_list_categories() -> Result<Vec<InventoryCategoryDto>, String> {
+    inventory_list_categories_db().await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn inventory_create_category(
     input: CreateCategoryInput,
 ) -> Result<InventoryCategoryDto, String> {
@@ -596,6 +602,7 @@ pub fn run() {
             tauri_commands::inventory_conduct_periodic_count,
             tauri_commands::inventory_update_product,
             tauri_commands::inventory_delete_product,
+            tauri_commands::inventory_list_categories,
             tauri_commands::inventory_create_category,
             tauri_commands::inventory_delete_category,
             tauri_commands::reset_all_system_data,

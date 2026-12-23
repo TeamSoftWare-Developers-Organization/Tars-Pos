@@ -164,6 +164,13 @@ export function InventoryWorkspacePage({
   );
   const [actualCounts, setActualCounts] = useState<Record<number, string>>({});
 
+  // حالة تصفية الأصناف حسب التصنيف
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<number | "all">("all");
+  const filteredProductsList = useMemo(() => {
+    if (selectedCategoryFilter === "all") return productsList;
+    return productsList.filter((p) => Number(p.categoryId || 0) === selectedCategoryFilter);
+  }, [productsList, selectedCategoryFilter]);
+
   const stockMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const s of stocksList) {
@@ -702,20 +709,6 @@ export function InventoryWorkspacePage({
               <option value="accessory">إضافات ومواد صيانة</option>
               <option value="service">خدمة تغيير زيت / مصنعية</option>
             </select>
-            <select
-              value={newCategoryId}
-              onChange={(e) =>
-                setNewCategoryId(e.target.value ? Number(e.target.value) : "")
-              }
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">اختر التصنيف (اختياري)</option>
-              {categoriesList.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
             <input
               placeholder="اللزوجة (5W-30) أو رقم الفلتر"
               value={newType === "oil" ? newViscosity : newOem}
@@ -786,13 +779,45 @@ export function InventoryWorkspacePage({
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="mb-3 font-extrabold">قائمة الأصناف ({productsList.length})</h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold">
+                قائمة الأصناف ({filteredProductsList.length})
+              </h3>
+              <div className="flex items-center gap-2">
+                <select
+                  value={selectedCategoryFilter}
+                  onChange={(e) =>
+                    setSelectedCategoryFilter(
+                      e.target.value === "all" ? "all" : Number(e.target.value)
+                    )
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="all">كل التصنيفات</option>
+                  {categoriesList.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedCategoryFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryFilter("all")}
+                    className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    عرض الكل
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
                     <th className="py-2">SKU</th>
                     <th className="py-2">الاسم</th>
+                    <th className="py-2">التصنيف</th>
                     <th className="py-2">النوع</th>
                     <th className="py-2">التكلفة</th>
                     <th className="py-2">البيع</th>
@@ -800,10 +825,18 @@ export function InventoryWorkspacePage({
                   </tr>
                 </thead>
                 <tbody>
-                  {productsList.map((p) => (
+                  {filteredProductsList.map((p) => {
+                    const resolvedCategoryName =
+                      p.categoryName ||
+                      categoriesList.find((c) => c.id === p.categoryId)?.name ||
+                      "—";
+                    return (
                     <tr key={p.id} className="border-b border-slate-100 dark:border-slate-800/50">
                       <td className="py-2 font-mono text-xs">{p.sku}</td>
                       <td className="py-2 font-semibold">{p.name}</td>
+                      <td className="py-2 text-xs text-slate-600 dark:text-slate-300">
+                        {resolvedCategoryName}
+                      </td>
                       <td className="py-2 text-xs">
                         {p.productType === "oil"
                           ? "زيت / سوائل"
@@ -838,7 +871,8 @@ export function InventoryWorkspacePage({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -877,9 +911,19 @@ export function InventoryWorkspacePage({
           </form>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="mb-3 text-base font-extrabold text-slate-900 dark:text-white">
-              قائمة التصنيفات ({categoriesList.length})
-            </h3>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                قائمة التصنيفات ({categoriesList.length})
+              </h3>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void reloadData()}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                تحديث
+              </button>
+            </div>
             {categoriesList.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                 لا توجد تصنيفات مضافة بعد. أضف أول تصنيف من الأعلى.
@@ -890,12 +934,18 @@ export function InventoryWorkspacePage({
                   <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <th className="px-3 py-2.5">اسم التصنيف</th>
                     <th className="px-3 py-2.5">الوصف</th>
+                    <th className="px-3 py-2.5 text-center">الحالة</th>
                     <th className="px-3 py-2.5 text-center">عدد الأصناف</th>
                     <th className="px-3 py-2.5 text-center">إجراء</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {categoriesList.map((cat) => (
+                  {categoriesList.map((cat) => {
+                    const countVal = Number.isFinite(Number(cat.itemsCount ?? cat.productsCount))
+                      ? Number(cat.itemsCount ?? cat.productsCount)
+                      : 0;
+                    const activeFlag = cat.isActive ?? true;
+                    return (
                     <tr key={cat.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="px-3 py-2.5 font-bold text-slate-900 dark:text-white">
                         {cat.name}
@@ -903,22 +953,46 @@ export function InventoryWorkspacePage({
                       <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
                         {cat.description || "—"}
                       </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold text-amber-700 dark:text-amber-400">
-                        {cat.productsCount}
-                      </td>
                       <td className="px-3 py-2.5 text-center">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleDeleteCategory(cat)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/40 dark:text-rose-300"
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            activeFlag
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>حذف</span>
-                        </button>
+                          {activeFlag ? "نشط" : "معطّل"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold text-amber-700 dark:text-amber-400">
+                        {countVal}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategoryFilter(cat.id);
+                              setSubTab("products");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100 dark:bg-sky-950/40 dark:text-sky-300"
+                          >
+                            <span>عرض الأصناف</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteCategory(cat)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/40 dark:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}

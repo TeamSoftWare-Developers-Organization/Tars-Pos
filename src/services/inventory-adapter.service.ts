@@ -29,13 +29,16 @@ export interface InventoryProductRow {
   boxSellingPrice?: string | null;
   minStockAlert: string;
   categoryId?: number | null;
+  categoryName?: string | null;
 }
 
 export interface InventoryCategoryRow {
   id: number;
   name: string;
   description: string | null;
+  isActive?: boolean;
   productsCount: number;
+  itemsCount?: number;
 }
 
 export interface InventorySupplierRow {

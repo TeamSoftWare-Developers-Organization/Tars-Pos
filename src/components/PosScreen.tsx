@@ -621,7 +621,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   key={product.id}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                  className="aspect-square flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-1">
