@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import packageJson from "../../package.json";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +19,7 @@ import {
   checkForUpdates,
   checkGitUpdates,
   downloadAndInstallUpdate,
+  getPosBootstrapData,
   onUpdateProgress,
   restartApp,
 } from "../services/tauriApi";
@@ -41,8 +43,41 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [liveOpenShift, setLiveOpenShift] = useState<OpenShiftDto | null>(
+    openShift ?? null
+  );
+  const [checkingDaily, setCheckingDaily] = useState(false);
 
-  const hasOpenShift = openShift?.status === "open";
+  useEffect(() => {
+    setLiveOpenShift(openShift ?? null);
+  }, [openShift]);
+
+  const hasOpenShift = liveOpenShift?.status === "open";
+
+  const handleVerifyDailyStatus = async () => {
+    setCheckingDaily(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const data = await getPosBootstrapData();
+      const latest = data.openShift ?? null;
+      setLiveOpenShift(latest);
+      if (latest?.status === "open") {
+        setStatusMessage(
+          `تم التحقق من قاعدة البيانات: توجد فعلاً يومية مفتوحة حالياً (#${latest.id}) لم يتم إغلاقها بعد.`
+        );
+      } else {
+        setConfirmOpenShiftRestart(false);
+        setStatusMessage(
+          "تم التحقق من قاعدة البيانات: جميع اليوميات مغلقة ولا توجد يومية مفتوحة حالياً."
+        );
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckingDaily(false);
+    }
+  };
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -85,7 +120,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   const handleInstallUpdate = async () => {
     if (hasOpenShift && !confirmOpenShiftRestart) {
       setErrorMessage(
-        "توجد وردية مفتوحة حالياً. يرجى تأكيد الإقرار قبل التثبيت وإعادة التشغيل لتجنب فقدان أي إدخال غير محفوظ."
+        "توجد يومية مفتوحة حالياً. يرجى تأكيد الإقرار قبل التثبيت وإعادة التشغيل لتجنب فقدان أي إدخال غير محفوظ."
       );
       return;
     }
@@ -107,7 +142,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   const handleManualRestart = async () => {
     if (hasOpenShift && !confirmOpenShiftRestart) {
       setErrorMessage(
-        "توجد وردية مفتوحة حالياً. يرجى تأكيد الإقرار قبل إعادة التشغيل."
+        "توجد يومية مفتوحة حالياً. يرجى تأكيد الإقرار قبل إعادة التشغيل."
       );
       return;
     }
@@ -133,8 +168,11 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               المصدر: GitHub Releases (TeamSoftWare-Developers-Organization/Tars-Pos) • الإصدار الحالي:{" "}
               <strong className="font-mono text-slate-800 dark:text-slate-200">
-                v{checkResult?.currentVersion ?? "0.1.0"}
+                v{checkResult?.currentVersion ?? packageJson.version}
               </strong>
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+              نوع الإصدار: إصدار سطح المكتب المستقر — تَرس للزيوت والفلاتر (Desktop Production Build)
             </p>
           </div>
         </div>
@@ -150,17 +188,28 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
         </button>
       </div>
 
-      {/* Open Shift Guard Warning */}
+      {/* Open Daily Session Guard Warning */}
       {hasOpenShift && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-            <div className="space-y-2">
-              <p className="font-bold">
-                تنبيه حماية الوردية: توجد وردية مفتوحة حالياً (#{openShift?.id})
-              </p>
+            <div className="flex-1 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold">
+                  تنبيه حماية اليومية: توجد يومية مفتوحة حالياً (#{liveOpenShift?.id})
+                </p>
+                <button
+                  type="button"
+                  disabled={checkingDaily || installing}
+                  onClick={handleVerifyDailyStatus}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-sm transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingDaily ? "animate-spin" : ""}`} />
+                  <span>{checkingDaily ? "جاري التحقق..." : "التحقق من حالة اليومية"}</span>
+                </button>
+              </div>
               <p className="text-xs">
-                يُنصح بإغلاق الوردية أو التأكد من حفظ جميع الفواتير وسندات القبض قبل تثبيت التحديث وإعادة تشغيل التطبيق لتفادي فقدان أي إدخال غير محفوظ.
+                يُنصح بإغلاق اليومية أو التأكد من حفظ جميع الفواتير وسندات القبض قبل تثبيت التحديث وإعادة تشغيل التطبيق لتفادي فقدان أي إدخال غير محفوظ.
               </p>
               <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs font-bold">
                 <input
