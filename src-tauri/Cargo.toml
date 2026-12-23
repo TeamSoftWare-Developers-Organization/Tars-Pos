@@ -1,6 +1,6 @@
 [package]
 name = "tars-pos"
-version = "1.0.39"
+version = "1.0.40"
 description = "Tars POS (تَرس POS) — Rust Core & Tauri Backend"
 authors = ["Tars POS Team"]
 edition = "2021"

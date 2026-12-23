@@ -25,6 +25,7 @@ interface SystemSettingsPageProps {
   openShift?: OpenShiftDto | null;
   onSaveSettings?: (settings: TarsSystemSettings) => Promise<TarsSystemSettings>;
   onSettingsUpdated?: (settings: TarsSystemSettings) => void;
+  onNavigateToDailyClosing?: () => void;
   onDataReset?: () => Promise<void> | void;
 }
 
@@ -39,6 +40,7 @@ export function SystemSettingsPage({
   openShift,
   onSaveSettings,
   onSettingsUpdated,
+  onNavigateToDailyClosing,
   onDataReset,
 }: SystemSettingsPageProps) {
   const [activeTab, setActiveTab] = useState<"general" | "updates">("general");
@@ -168,7 +170,10 @@ export function SystemSettingsPage({
       </div>
 
       {activeTab === "updates" ? (
-        <UpdateCenterPanel openShift={openShift} />
+        <UpdateCenterPanel
+          openShift={openShift}
+          onNavigateToDailyClosing={onNavigateToDailyClosing}
+        />
       ) : (
         <div className="space-y-6">
           <form onSubmit={handleSubmit} className="space-y-6">

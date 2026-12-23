@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import packageJson from "../../package.json";
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   DownloadCloud,
   Github,
@@ -26,10 +27,12 @@ import {
 
 interface UpdateCenterPanelProps {
   openShift?: OpenShiftDto | null;
+  onNavigateToDailyClosing?: () => void;
 }
 
 export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
   openShift,
+  onNavigateToDailyClosing,
 }) => {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -198,15 +201,28 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({
                 <p className="font-bold">
                   تنبيه حماية اليومية: توجد يومية مفتوحة حالياً (#{liveOpenShift?.id})
                 </p>
-                <button
-                  type="button"
-                  disabled={checkingDaily || installing}
-                  onClick={handleVerifyDailyStatus}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-sm transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${checkingDaily ? "animate-spin" : ""}`} />
-                  <span>{checkingDaily ? "جاري التحقق..." : "التحقق من حالة اليومية"}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingDaily || installing}
+                    onClick={handleVerifyDailyStatus}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-sm transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${checkingDaily ? "animate-spin" : ""}`} />
+                    <span>{checkingDaily ? "جاري التحقق..." : "التحقق من حالة اليومية"}</span>
+                  </button>
+                  {onNavigateToDailyClosing && (
+                    <button
+                      type="button"
+                      disabled={installing}
+                      onClick={onNavigateToDailyClosing}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      <span>الانتقال إلى إغلاق اليومية</span>
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <p className="text-xs">
                 يُنصح بإغلاق اليومية أو التأكد من حفظ جميع الفواتير وسندات القبض قبل تثبيت التحديث وإعادة تشغيل التطبيق لتفادي فقدان أي إدخال غير محفوظ.

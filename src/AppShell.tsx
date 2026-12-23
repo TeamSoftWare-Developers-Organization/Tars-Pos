@@ -504,6 +504,7 @@ export function AppShell({
               initialSettings={liveSettings}
               openShift={data.openShift}
               onSettingsUpdated={(updated) => setLiveSettings(updated)}
+              onNavigateToDailyClosing={() => setActiveSection("daily_closing")}
               onDataReset={async () => {
                 setClosingHistory([]);
                 setSelectedPrintShift(null);
