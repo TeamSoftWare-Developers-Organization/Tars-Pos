@@ -120,6 +120,20 @@ export function InventoryWorkspacePage({
   const [purchaseQty, setPurchaseQty] = useState("1");
   const [purchaseUnitCost, setPurchaseUnitCost] = useState("0.00");
   const [purchasePaid, setPurchasePaid] = useState("0.00");
+  const [purchaseDraftItems, setPurchaseDraftItems] = useState<
+    Array<{
+      localId: string;
+      productId: number;
+      productName: string;
+      sku: string;
+      unitMode: "piece" | "box";
+      unitsPerBox: number;
+      rawQty: number;
+      effectiveQty: number;
+      effectiveUnitCost: number;
+      lineTotal: number;
+    }>
+  >([]);
   const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<
     InventoryPurchaseInvoiceRow[]
   >([]);
@@ -385,6 +399,81 @@ export function InventoryWorkspacePage({
     }
   };
 
+  const purchaseDraftTotal = useMemo(
+    () => purchaseDraftItems.reduce((sum, item) => sum + item.lineTotal, 0),
+    [purchaseDraftItems]
+  );
+
+  const handleAddToPurchaseDraft = () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const selectedProd = productsList.find((p) => p.id === purchaseProductId);
+    if (!selectedProd) {
+      return setErrorMsg("يرجى اختيار صنف أولاً لإضافته إلى القائمة المؤقتة.");
+    }
+    const rawQty = Number.parseFloat(purchaseQty) || 0;
+    if (rawQty <= 0) {
+      return setErrorMsg("يرجى إدخال كمية أكبر من الصفر.");
+    }
+    const boxFactor = Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1);
+    const effectiveQty = purchaseUnitMode === "box" ? rawQty * boxFactor : rawQty;
+    const rawCost = Number.parseFloat(purchaseUnitCost) || 0;
+    const effectiveUnitCost =
+      purchaseUnitMode === "box" && boxFactor > 1 ? rawCost / boxFactor : rawCost;
+    const lineTotal = Number((effectiveQty * effectiveUnitCost).toFixed(2));
+
+    setPurchaseDraftItems((prev) => {
+      const existingIdx = prev.findIndex((it) => it.productId === selectedProd.id);
+      let next: typeof prev;
+      if (existingIdx >= 0) {
+        next = prev.map((it, idx) => {
+          if (idx !== existingIdx) return it;
+          const nextEffectiveQty = Number((it.effectiveQty + effectiveQty).toFixed(3));
+          const nextRawQty = Number((it.rawQty + rawQty).toFixed(3));
+          const nextLineTotal = Number((nextEffectiveQty * effectiveUnitCost).toFixed(2));
+          return {
+            ...it,
+            rawQty: nextRawQty,
+            effectiveQty: nextEffectiveQty,
+            effectiveUnitCost,
+            lineTotal: nextLineTotal,
+          };
+        });
+      } else {
+        next = [
+          ...prev,
+          {
+            localId: `${selectedProd.id}-${Date.now()}`,
+            productId: selectedProd.id,
+            productName: selectedProd.name,
+            sku: selectedProd.sku,
+            unitMode: purchaseUnitMode,
+            unitsPerBox: boxFactor,
+            rawQty,
+            effectiveQty,
+            effectiveUnitCost,
+            lineTotal,
+          },
+        ];
+      }
+      const nextTotal = next.reduce((sum, it) => sum + it.lineTotal, 0);
+      setPurchasePaid(nextTotal.toFixed(2));
+      return next;
+    });
+
+    setPurchaseLookup("");
+    setPurchaseQty("1");
+  };
+
+  const handleRemovePurchaseDraftItem = (localId: string) => {
+    setPurchaseDraftItems((prev) => {
+      const next = prev.filter((it) => it.localId !== localId);
+      const nextTotal = next.reduce((sum, it) => sum + it.lineTotal, 0);
+      setPurchasePaid(nextTotal.toFixed(2));
+      return next;
+    });
+  };
+
   const handleCreatePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!service) return setErrorMsg("لم يتم ربط خدمة قاعدة البيانات (service).");
@@ -392,26 +481,46 @@ export function InventoryWorkspacePage({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const rawQty = Number.parseFloat(purchaseQty) || 0;
-      const boxFactor = Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1);
-      const effectiveQty = purchaseUnitMode === "box" ? rawQty * boxFactor : rawQty;
-      const rawCost = Number.parseFloat(purchaseUnitCost) || 0;
-      const effectiveUnitCost =
-        purchaseUnitMode === "box" && boxFactor > 1 ? rawCost / boxFactor : rawCost;
+      let itemsPayload: Array<{
+        productId: number;
+        quantity: number;
+        unitCost: number;
+      }>;
+
+      if (purchaseDraftItems.length > 0) {
+        itemsPayload = purchaseDraftItems.map((it) => ({
+          productId: it.productId,
+          quantity: it.effectiveQty,
+          unitCost: it.effectiveUnitCost,
+        }));
+      } else {
+        const rawQty = Number.parseFloat(purchaseQty) || 0;
+        const boxFactor = Math.max(1, Number.parseFloat(purchaseUnitsPerBox) || 1);
+        const effectiveQty = purchaseUnitMode === "box" ? rawQty * boxFactor : rawQty;
+        const rawCost = Number.parseFloat(purchaseUnitCost) || 0;
+        const effectiveUnitCost =
+          purchaseUnitMode === "box" && boxFactor > 1 ? rawCost / boxFactor : rawCost;
+        if (effectiveQty <= 0) {
+          throw new Error("يرجى إضافة صنف واحد على الأقل إلى القائمة المؤقتة أو إدخال كمية صحيحة.");
+        }
+        itemsPayload = [
+          {
+            productId: purchaseProductId,
+            quantity: effectiveQty,
+            unitCost: effectiveUnitCost,
+          },
+        ];
+      }
 
       await service.createPurchaseInvoice({
         invoiceNumber: purchaseInvNo.trim() || `PINV-${Date.now()}`,
         supplierId: purchaseSupplierId ? Number(purchaseSupplierId) : undefined,
         warehouseId: purchaseWarehouseId,
         paidAmount: Number.parseFloat(purchasePaid) || 0,
-        items: [
-          {
-            productId: purchaseProductId,
-            quantity: effectiveQty,
-            unitCost: effectiveUnitCost,
-          },
-        ],
+        items: itemsPayload,
       });
+      const submittedCount = itemsPayload.length;
+      setPurchaseDraftItems([]);
       await reloadData();
       setPurchaseInvNo("");
       setPurchaseLookup("");
@@ -423,7 +532,11 @@ export function InventoryWorkspacePage({
       setPurchaseUnitCost("0.00");
       setPurchasePaid("0.00");
       if (onDataChanged) await onDataChanged();
-      setStatusMsg("تم تسجيل فاتورة المشتريات وتحديث رصيد المخزن والجرد المستمر بنجاح.");
+      setStatusMsg(
+        `تم تسجيل فاتورة المشتريات بنجاح (${submittedCount} ${
+          submittedCount === 1 ? "صنف" : "أصناف"
+        }) وتحديث رصيد المخزن والجرد المستمر.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -966,14 +1079,132 @@ export function InventoryWorkspacePage({
               onChange={(e) => setPurchasePaid(e.target.value)}
               className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
             />
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 md:col-span-2"
-            >
-              تثبيت فاتورة المشتريات وتوريد المخزون
-            </button>
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleAddToPurchaseDraft}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-amber-700 disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                <span>إضافة الصنف للقائمة المؤقتة</span>
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>
+                  {purchaseDraftItems.length > 0
+                    ? `تثبيت فاتورة المشتريات دفعة واحدة (${purchaseDraftItems.length} صنف)`
+                    : "تثبيت فاتورة المشتريات وتوريد المخزون"}
+                </span>
+              </button>
+            </div>
           </form>
+
+          {/* قائمة الأصناف المؤقتة لإدخال مجموعة أصناف دفعة واحدة في فاتورة مشتريات */}
+          <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/40 p-5 shadow-sm dark:border-amber-900/50 dark:bg-amber-950/10">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  قائمة الأصناف المؤقتة للفاتورة ({purchaseDraftItems.length})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  أضف جميع الأصناف المورّدة هنا ثم اضغط على زر التثبيت مرة واحدة لإدراجها في فاتورة مشتريات واحدة.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-xl bg-white px-3 py-1.5 font-mono text-sm font-extrabold text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white">
+                  الإجمالي: {purchaseDraftTotal.toFixed(2)} د.ل
+                </span>
+                {purchaseDraftItems.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setPurchaseDraftItems([]);
+                        setPurchasePaid("0.00");
+                      }}
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                    >
+                      تفريغ القائمة
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={(e) => void handleCreatePurchase(e)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white shadow hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>اعتماد الفاتورة دفعة واحدة ({purchaseDraftItems.length})</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {purchaseDraftItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-amber-300 bg-white/70 p-4 text-center text-xs font-semibold text-slate-500 dark:border-amber-900/60 dark:bg-slate-900/50 dark:text-slate-400">
+                القائمة المؤقتة فارغة حالياً — اختر الصنف والكمية والتكلفة من الأعلى ثم اضغط &quot;إضافة الصنف للقائمة المؤقتة&quot;.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <table className="w-full min-w-[680px] border-collapse text-right text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                      <th className="px-3 py-2.5">#</th>
+                      <th className="px-3 py-2.5">الصنف</th>
+                      <th className="px-3 py-2.5 text-center">الوحدة</th>
+                      <th className="px-3 py-2.5 text-center">الكمية (قطعة)</th>
+                      <th className="px-3 py-2.5 text-center">تكلفة الوحدة</th>
+                      <th className="px-3 py-2.5 text-center">الإجمالي</th>
+                      <th className="px-3 py-2.5 text-center">حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {purchaseDraftItems.map((item, idx) => (
+                      <tr key={item.localId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-3 py-2 font-mono text-xs text-slate-500">{idx + 1}</td>
+                        <td className="px-3 py-2 font-bold text-slate-900 dark:text-white">
+                          {item.productName}{" "}
+                          <span className="font-mono text-xs font-normal text-slate-400">
+                            ({item.sku})
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-center text-xs">
+                          {item.unitMode === "box"
+                            ? `صندوق (${item.rawQty} × ${item.unitsPerBox})`
+                            : "قطعة"}
+                        </td>
+                        <td dir="ltr" className="px-3 py-2 text-center font-mono font-bold">
+                          {item.effectiveQty}
+                        </td>
+                        <td dir="ltr" className="px-3 py-2 text-center font-mono">
+                          {item.effectiveUnitCost.toFixed(2)}
+                        </td>
+                        <td dir="ltr" className="px-3 py-2 text-center font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                          {item.lineTotal.toFixed(2)} د.ل
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePurchaseDraftItem(item.localId)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>إزالة</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
 
           {/* جدول عرض فواتير الشراء */}
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
