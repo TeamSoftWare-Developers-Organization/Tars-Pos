@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Boxes,
@@ -137,6 +138,8 @@ export function InventoryWorkspacePage({
   const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<
     InventoryPurchaseInvoiceRow[]
   >([]);
+  const [printingPurchaseInvoice, setPrintingPurchaseInvoice] =
+    useState<InventoryPurchaseInvoiceRow | null>(null);
 
   // كشوفات فواتير الشراء الآجلة
   const [creditFilterSupplierId, setCreditFilterSupplierId] = useState<number | "all">("all");
@@ -1230,6 +1233,7 @@ export function InventoryWorkspacePage({
                     <th className="whitespace-nowrap px-3 py-3 text-center">المتبقي آجل</th>
                     <th className="whitespace-nowrap px-3 py-3 text-center">الحالة</th>
                     <th className="whitespace-nowrap px-3 py-3 text-center">التاريخ</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-center">طباعة</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1295,6 +1299,19 @@ export function InventoryWorkspacePage({
                         >
                           {inv.createdAt.slice(0, 19).replace("T", " ")}
                         </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPrintingPurchaseInvoice(inv);
+                              setTimeout(() => window.print(), 120);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>طباعة</span>
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -1302,6 +1319,106 @@ export function InventoryWorkspacePage({
               </table>
             )}
           </div>
+
+          {/* قالب طباعة فاتورة شراء A4 */}
+          {printingPurchaseInvoice &&
+            typeof document !== "undefined" &&
+            document.body &&
+            createPortal(
+              <div className="print-only a4-closing-report" dir="rtl">
+                <div className="mb-6 flex items-start justify-between border-b-2 border-black pb-4">
+                  <div>
+                    <h1 className="text-3xl font-black text-black">
+                      ترس للزيوت والفلاتر
+                    </h1>
+                    <p className="mt-1 text-sm font-bold text-gray-700">
+                      Tars POS — نظام إدارة المبيعات والمخزون
+                    </p>
+                  </div>
+                  <div className="text-left">
+                    <div className="inline-block rounded-md border-2 border-black px-4 py-1.5 text-lg font-black text-black">
+                      فاتورة مشتريات
+                    </div>
+                    <p className="mt-2 font-mono text-sm font-bold text-black">
+                      رقم الفاتورة: {printingPurchaseInvoice.invoiceNumber}
+                    </p>
+                    <p className="mt-0.5 text-sm text-gray-800">
+                      التاريخ:{" "}
+                      {printingPurchaseInvoice.createdAt
+                        .slice(0, 19)
+                        .replace("T", " ")}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mb-6 grid grid-cols-2 gap-4 rounded-lg border border-black/50 bg-gray-50 p-4 text-sm">
+                  <div>
+                    <span className="font-bold text-gray-700">المورد: </span>
+                    <span className="text-base font-extrabold text-black">
+                      {printingPurchaseInvoice.supplierName}
+                    </span>
+                  </div>
+                  <div className="text-left">
+                    <span className="font-bold text-gray-700">المخزن المستلم: </span>
+                    <span className="text-base font-extrabold text-black">
+                      {printingPurchaseInvoice.warehouseName}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mb-6 rounded-lg border border-black p-4">
+                  <h3 className="mb-2 border-b border-black/30 pb-1.5 text-sm font-black">
+                    تفاصيل الأصناف المورّدة
+                  </h3>
+                  <p className="text-sm font-semibold leading-relaxed text-black">
+                    {printingPurchaseInvoice.itemsSummary}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4 rounded-lg border-2 border-black p-4 text-sm">
+                  <div>
+                    <span className="block text-xs font-bold text-gray-600">
+                      إجمالي الفاتورة
+                    </span>
+                    <span dir="ltr" className="font-mono text-lg font-black text-black">
+                      {printingPurchaseInvoice.totalAmount} د.ل
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-xs font-bold text-gray-600">
+                      المدفوع للمورد
+                    </span>
+                    <span dir="ltr" className="font-mono text-lg font-black text-black">
+                      {printingPurchaseInvoice.paidAmount} د.ل
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-xs font-bold text-gray-600">
+                      المتبقي آجل
+                    </span>
+                    <span dir="ltr" className="font-mono text-lg font-black text-black">
+                      {printingPurchaseInvoice.remainingAmount} د.ل
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-12 grid grid-cols-2 gap-8 pt-6 text-center text-sm text-gray-800">
+                  <div>
+                    <p className="font-bold">توقيع أمين المخزن / المستلم</p>
+                    <div className="mx-auto mt-8 w-48 border-b border-black" />
+                  </div>
+                  <div>
+                    <p className="font-bold">توقيع المورد / المندوب</p>
+                    <div className="mx-auto mt-8 w-48 border-b border-black" />
+                  </div>
+                </div>
+
+                <p className="mt-10 border-t border-dashed border-black pt-3 text-center text-sm font-semibold text-gray-800">
+                  ترس للزيوت والفلاتر — مستند توريد ومشتريات معتمد
+                </p>
+              </div>,
+              document.body
+            )}
         </div>
       )}
 
@@ -1506,6 +1623,166 @@ export function InventoryWorkspacePage({
               </table>
             )}
           </div>
+
+          {/* قالب طباعة تقرير كشوفات الشراء الآجلة A4 */}
+          {typeof document !== "undefined" &&
+            document.body &&
+            createPortal(
+              <div className="print-only a4-closing-report" dir="rtl">
+                <div className="border-b-2 border-black pb-3 text-center">
+                  <h1 className="text-2xl font-black">ترس للزيوت والفلاتر — Tars POS</h1>
+                  <h2 className="mt-1 text-base font-bold">
+                    تقرير كشوفات فواتير الشراء الآجلة
+                  </h2>
+                  <p className="mt-1 text-xs">
+                    تاريخ الطباعة: {new Date().toLocaleString("ar-EG")}
+                    {creditDateFrom ? ` • من: ${creditDateFrom}` : ""}
+                    {creditDateTo ? ` • إلى: ${creditDateTo}` : ""}
+                  </p>
+                </div>
+
+                <div className="my-4 grid grid-cols-4 gap-3 rounded border border-black p-3 text-xs">
+                  <div>
+                    <span className="font-bold">إجمالي الآجل: </span>
+                    <span dir="ltr" className="font-mono font-bold">
+                      {creditStatements?.totalCreditAmount ?? "0.00"} د.ل
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-bold">إجمالي المسدد: </span>
+                    <span dir="ltr" className="font-mono font-bold">
+                      {creditStatements?.totalPaidAmount ?? "0.00"} د.ل
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-bold">المتبقي المستحق: </span>
+                    <span dir="ltr" className="font-mono font-bold">
+                      {creditStatements?.totalRemainingAmount ?? "0.00"} د.ل
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-bold">عدد الفواتير: </span>
+                    <span dir="ltr" className="font-mono font-bold">
+                      {creditStatements?.invoicesCount ?? 0}
+                    </span>
+                  </div>
+                </div>
+
+                {creditStatements && creditStatements.suppliersSummary.length > 0 && (
+                  <div className="mb-5">
+                    <h3 className="mb-2 text-sm font-black">ملخص المديونية حسب المورد</h3>
+                    <table className="w-full border-collapse border border-black text-right text-xs">
+                      <thead>
+                        <tr className="bg-slate-100">
+                          <th className="border border-black p-2">المورد</th>
+                          <th className="border border-black p-2 text-center">عدد الفواتير</th>
+                          <th className="border border-black p-2 text-center">إجمالي الآجل</th>
+                          <th className="border border-black p-2 text-center">المسدد</th>
+                          <th className="border border-black p-2 text-center">المتبقي</th>
+                          <th className="border border-black p-2 text-center">الحالة</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {creditStatements.suppliersSummary.map((sup, idx) => (
+                          <tr key={`print-sup-${sup.supplierId ?? "g"}-${idx}`}>
+                            <td className="border border-black p-2 font-bold">
+                              {sup.supplierName}
+                            </td>
+                            <td className="border border-black p-2 text-center font-mono">
+                              {sup.invoicesCount}
+                            </td>
+                            <td dir="ltr" className="border border-black p-2 text-center font-mono">
+                              {sup.totalAmount} د.ل
+                            </td>
+                            <td dir="ltr" className="border border-black p-2 text-center font-mono">
+                              {sup.paidAmount} د.ل
+                            </td>
+                            <td dir="ltr" className="border border-black p-2 text-center font-mono font-bold">
+                              {sup.remainingAmount} د.ل
+                            </td>
+                            <td className="border border-black p-2 text-center font-bold">
+                              {sup.paymentStatus === "paid"
+                                ? "مسددة"
+                                : sup.paymentStatus === "partial"
+                                ? "جزئية"
+                                : "غير مسددة"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div>
+                  <h3 className="mb-2 text-sm font-black">
+                    تفاصيل فواتير الشراء الآجلة ({creditStatements?.invoices.length ?? 0})
+                  </h3>
+                  {!creditStatements || creditStatements.invoices.length === 0 ? (
+                    <p className="rounded border border-dashed border-black/50 p-3 text-center text-xs">
+                      لا توجد فواتير شراء آجلة مطابقة للفلتر المحدد.
+                    </p>
+                  ) : (
+                    <table className="w-full border-collapse border border-black text-right text-xs">
+                      <thead>
+                        <tr className="bg-slate-100">
+                          <th className="border border-black p-2">رقم الفاتورة</th>
+                          <th className="border border-black p-2 text-center">التاريخ</th>
+                          <th className="border border-black p-2">المورد</th>
+                          <th className="border border-black p-2 text-center">الإجمالي</th>
+                          <th className="border border-black p-2 text-center">المدفوع</th>
+                          <th className="border border-black p-2 text-center">المتبقي</th>
+                          <th className="border border-black p-2 text-center">الحالة</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {creditStatements.invoices.map((inv) => (
+                          <tr key={`print-inv-${inv.id}`}>
+                            <td dir="ltr" className="border border-black p-1.5 text-right font-mono font-bold">
+                              {inv.invoiceNumber}
+                            </td>
+                            <td dir="ltr" className="border border-black p-1.5 text-center font-mono">
+                              {inv.createdAt.slice(0, 10)}
+                            </td>
+                            <td className="border border-black p-1.5 font-semibold">
+                              {inv.supplierName}
+                            </td>
+                            <td dir="ltr" className="border border-black p-1.5 text-center font-mono">
+                              {inv.totalAmount} د.ل
+                            </td>
+                            <td dir="ltr" className="border border-black p-1.5 text-center font-mono">
+                              {inv.paidAmount} د.ل
+                            </td>
+                            <td dir="ltr" className="border border-black p-1.5 text-center font-mono font-bold">
+                              {inv.remainingAmount} د.ل
+                            </td>
+                            <td className="border border-black p-1.5 text-center font-bold">
+                              {inv.status === "paid"
+                                ? "مسددة"
+                                : inv.status === "partial"
+                                ? "جزئية"
+                                : "غير مسددة"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div className="mt-10 grid grid-cols-2 gap-8 text-center text-sm">
+                  <div>
+                    <p className="font-bold">توقيع المحاسب / المراجع</p>
+                    <p className="mt-8 border-t border-black pt-1">الاسم والتوقيع</p>
+                  </div>
+                  <div>
+                    <p className="font-bold">اعتماد الإدارة</p>
+                    <p className="mt-8 border-t border-black pt-1">الاسم والتوقيع</p>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
         </div>
       )}
 
