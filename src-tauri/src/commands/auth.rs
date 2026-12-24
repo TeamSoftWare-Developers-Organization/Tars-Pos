@@ -2,7 +2,14 @@ use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
 };
+use sea_orm::sea_query::{Expr, Func, OnConflict};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
+
+use crate::entities::{permissions, role_permissions, roles, user_audit_logs, users};
 
 fn build_argon2id() -> Argon2<'static> {
     // إعداد Argon2id القياسي الموصى به (مقاوم لهجمات الذاكرة وGPU)
@@ -76,52 +83,106 @@ fn default_permissions_for_role(role: &str) -> Vec<String> {
     .collect()
 }
 
-pub async fn ensure_default_admin_user(client: &tokio_postgres::Client) -> Result<(), String> {
-    let existing = client
-        .query_opt(
-            "SELECT id, password_hash, is_active FROM users WHERE LOWER(username) = 'admin' LIMIT 1",
-            &[],
-        )
+async fn log_user_audit<C: ConnectionTrait>(
+    db: &C,
+    user_id: Option<i32>,
+    username: &str,
+    action: &str,
+    details: Option<String>,
+) -> Result<(), String> {
+    let entry = user_audit_logs::ActiveModel {
+        user_id: Set(user_id),
+        username: Set(username.to_string()),
+        action: Set(action.to_string()),
+        details: Set(details),
+        ..Default::default()
+    };
+    entry
+        .insert(db)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("فشل تسجيل حدث التدقيق ({}): {}", action, e))
+}
+
+async fn fetch_permissions_for_role<C: ConnectionTrait>(db: &C, role_code: &str) -> Vec<String> {
+    let role_opt = roles::Entity::find()
+        .filter(roles::Column::Code.eq(role_code))
+        .one(db)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(role_model) = role_opt {
+        if let Ok(perms) = role_model.find_related(permissions::Entity).all(db).await {
+            if !perms.is_empty() {
+                return perms.into_iter().map(|p| p.code).collect();
+            }
+        }
+    }
+
+    default_permissions_for_role(role_code)
+}
+
+pub async fn ensure_default_admin_user_sea(db: &DatabaseConnection) -> Result<(), String> {
+    let existing = users::Entity::find()
+        .filter(Expr::expr(Func::lower(Expr::col(users::Column::Username))).eq("admin"))
+        .one(db)
         .await
         .map_err(|e| format!("تعذر فحص حساب admin الافتراضي: {}", e))?;
 
     match existing {
         None => {
             let hash = hash_password_impl("admin")?;
-            client
-                .execute(
-                    "INSERT INTO users (username, full_name, password_hash, role, is_active)
-                     VALUES ('admin', 'مدير النظام (Admin)', $1, 'admin', true)
-                     ON CONFLICT (username) DO NOTHING",
-                    &[&hash],
+            let new_admin = users::ActiveModel {
+                username: Set("admin".to_string()),
+                full_name: Set("مدير النظام (Admin)".to_string()),
+                password_hash: Set(hash),
+                role: Set("admin".to_string()),
+                is_active: Set(true),
+                ..Default::default()
+            };
+            let _ = users::Entity::insert(new_admin)
+                .on_conflict(
+                    OnConflict::column(users::Column::Username)
+                        .do_nothing()
+                        .to_owned(),
                 )
+                .do_nothing()
+                .exec(db)
                 .await
                 .map_err(|e| format!("فشل إنشاء حساب admin الافتراضي: {}", e))?;
-            eprintln!("[auth-diag] seeded missing 'admin' user with $argon2id$ hash (is_active=true)");
+            eprintln!(
+                "[auth-diag] seeded missing 'admin' user with $argon2id$ hash (is_active=true)"
+            );
         }
-        Some(row) => {
-            let id: i32 = row.get(0);
-            let current_hash: String = row.get(1);
-            let is_active: bool = row.get(2);
-            let has_valid_argon2id = current_hash.trim().starts_with("$argon2id$")
-                && PasswordHash::new(current_hash.trim()).is_ok();
+        Some(user) => {
+            let current_hash = user.password_hash.trim();
+            let has_valid_argon2id =
+                current_hash.starts_with("$argon2id$") && PasswordHash::new(current_hash).is_ok();
             if !has_valid_argon2id {
+                let was_active = user.is_active;
                 let new_hash = hash_password_impl("admin")?;
-                client
-                    .execute(
-                        "UPDATE users SET password_hash = $1, is_active = true WHERE id = $2",
-                        &[&new_hash, &id],
-                    )
+                let mut active: users::ActiveModel = user.into();
+                active.password_hash = Set(new_hash);
+                active.is_active = Set(true);
+                active
+                    .update(db)
                     .await
                     .map_err(|e| format!("فشل تحديث تجزئة حساب admin: {}", e))?;
                 eprintln!(
                     "[auth-diag] repaired invalid/legacy password_hash for 'admin' (was active={}) -> regenerated $argon2id$ hash",
-                    is_active
+                    was_active
                 );
             }
         }
     }
     Ok(())
+}
+
+/// غلاف توافقي لاستدعاء تهيئة حساب admin من طبقة db.rs
+pub async fn ensure_default_admin_user(_client: &tokio_postgres::Client) -> Result<(), String> {
+    let db = crate::db::connect_sea_orm().await?;
+    ensure_default_admin_user_sea(&db).await
 }
 
 pub async fn authenticate_user_db(
@@ -133,122 +194,99 @@ pub async fn authenticate_user_db(
         return Err("يرجى إدخال اسم المستخدم وكلمة المرور.".to_string());
     }
 
-    let client = crate::db::connect_db().await?;
-    ensure_default_admin_user(&client).await?;
+    let db = crate::db::connect_sea_orm().await?;
+    ensure_default_admin_user_sea(&db).await?;
 
-    let row_opt = client
-        .query_opt(
-            "SELECT id, username, full_name, password_hash, role, is_active
-             FROM users
-             WHERE LOWER(username) = $1
-             LIMIT 1",
-            &[&clean_username],
-        )
+    let user_opt = users::Entity::find()
+        .filter(Expr::expr(Func::lower(Expr::col(users::Column::Username))).eq(&clean_username))
+        .one(&db)
         .await
         .map_err(|e| format!("تعذر التحقق من بيانات المستخدم: {}", e))?;
 
-    let row = match row_opt {
-        Some(r) => r,
+    let user = match user_opt {
+        Some(u) => u,
         None => {
-            let _ = client
-                .execute(
-                    "INSERT INTO user_audit_logs (user_id, username, action, details)
-                     VALUES (NULL, $1, 'login_failed', 'محاولة دخول باسم مستخدم غير موجود')",
-                    &[&clean_username],
-                )
-                .await;
+            let _ = log_user_audit(
+                &db,
+                None,
+                &clean_username,
+                "login_failed",
+                Some("محاولة دخول باسم مستخدم غير موجود".to_string()),
+            )
+            .await;
             return Err("بيانات الدخول غير صحيحة أو الحساب معطّل.".to_string());
         }
     };
 
-    let user_id: i32 = row.get(0);
-    let db_username: String = row.get(1);
-    let full_name: String = row.get(2);
-    let password_hash: String = row.get(3);
-    let role: String = row.get(4);
-    let is_active: bool = row.get(5);
-
-    let hash_prefix = if password_hash.trim().is_empty() {
+    let hash_prefix = if user.password_hash.trim().is_empty() {
         "<empty>"
-    } else if password_hash.starts_with("$argon2id$") {
+    } else if user.password_hash.starts_with("$argon2id$") {
         "$argon2id$"
-    } else if password_hash.starts_with("$argon2") {
+    } else if user.password_hash.starts_with("$argon2") {
         "$argon2*"
     } else {
         "<non-argon2>"
     };
     eprintln!(
         "[auth-diag] login attempt username='{}' is_active={} hash_prefix='{}' failed_attempts=0 locked_until=none",
-        db_username, is_active, hash_prefix
+        user.username, user.is_active, hash_prefix
     );
 
-    if !is_active {
-        let _ = client
-            .execute(
-                "INSERT INTO user_audit_logs (user_id, username, action, details)
-                 VALUES ($1, $2, 'login_failed', 'محاولة دخول لحساب معطّل')",
-                &[&user_id, &db_username],
-            )
-            .await;
+    if !user.is_active {
+        let _ = log_user_audit(
+            &db,
+            Some(user.id),
+            &user.username,
+            "login_failed",
+            Some("محاولة دخول لحساب معطّل".to_string()),
+        )
+        .await;
         return Err("الحساب معطّل ولا يمكنه تسجيل الدخول.".to_string());
     }
 
-    if password_hash.trim().is_empty() || !password_hash.starts_with("$argon2") {
-        let _ = client
-            .execute(
-                "INSERT INTO user_audit_logs (user_id, username, action, details)
-                 VALUES ($1, $2, 'login_failed', 'تجزئة كلمة المرور غير صالحة أو مفقودة')",
-                &[&user_id, &db_username],
-            )
-            .await;
+    if user.password_hash.trim().is_empty() || !user.password_hash.starts_with("$argon2") {
+        let _ = log_user_audit(
+            &db,
+            Some(user.id),
+            &user.username,
+            "login_failed",
+            Some("تجزئة كلمة المرور غير صالحة أو مفقودة".to_string()),
+        )
+        .await;
         return Err("تجزئة كلمة المرور في قاعدة البيانات غير صالحة؛ تم رفض الدخول.".to_string());
     }
 
-    let valid = verify_password_impl(&password, &password_hash)?;
+    let valid = verify_password_impl(&password, &user.password_hash)?;
 
     if !valid {
-        let _ = client
-            .execute(
-                "INSERT INTO user_audit_logs (user_id, username, action, details)
-                 VALUES ($1, $2, 'login_failed', 'كلمة مرور غير صحيحة')",
-                &[&user_id, &db_username],
-            )
-            .await;
+        let _ = log_user_audit(
+            &db,
+            Some(user.id),
+            &user.username,
+            "login_failed",
+            Some("كلمة مرور غير صحيحة".to_string()),
+        )
+        .await;
         return Err("كلمة المرور غير صحيحة.".to_string());
     }
 
-    let perm_rows = client
-        .query(
-            "SELECT p.code
-             FROM role_permissions rp
-             JOIN roles r ON r.id = rp.role_id
-             JOIN permissions p ON p.id = rp.permission_id
-             WHERE r.code = $1",
-            &[&role],
-        )
-        .await
-        .unwrap_or_default();
+    let perms = fetch_permissions_for_role(&db, &user.role).await;
 
-    let permissions = if perm_rows.is_empty() {
-        default_permissions_for_role(&role)
-    } else {
-        perm_rows.into_iter().map(|r| r.get::<_, String>(0)).collect()
-    };
-
-    let _ = client
-        .execute(
-            "INSERT INTO user_audit_logs (user_id, username, action, details)
-             VALUES ($1, $2, 'login_success', $3)",
-            &[&user_id, &db_username, &format!("دخول ناجح بالدور: {}", role)],
-        )
-        .await;
+    let _ = log_user_audit(
+        &db,
+        Some(user.id),
+        &user.username,
+        "login_success",
+        Some(format!("دخول ناجح بالدور: {}", user.role)),
+    )
+    .await;
 
     Ok(AuthenticatedUserSession {
-        user_id,
-        username: db_username,
-        full_name,
-        role,
-        permissions,
+        user_id: user.id,
+        username: user.username,
+        full_name: user.full_name,
+        role: user.role,
+        permissions: perms,
     })
 }
 
@@ -294,45 +332,25 @@ fn role_display_name(role: &str) -> &'static str {
 }
 
 pub async fn list_users_db() -> Result<Vec<UserDto>, String> {
-    let client = crate::db::connect_db().await?;
-    ensure_default_admin_user(&client).await?;
+    let db = crate::db::connect_sea_orm().await?;
+    ensure_default_admin_user_sea(&db).await?;
 
-    let rows = client
-        .query(
-            "SELECT id, username, full_name, role, is_active
-             FROM users
-             ORDER BY id DESC",
-            &[],
-        )
+    let rows = users::Entity::find()
+        .order_by_desc(users::Column::Id)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب قائمة المستخدمين: {}", e))?;
 
     let mut list = Vec::with_capacity(rows.len());
-    for row in rows {
-        let role: String = row.get(3);
-        let perm_rows = client
-            .query(
-                "SELECT p.code
-                 FROM role_permissions rp
-                 JOIN roles r ON r.id = rp.role_id
-                 JOIN permissions p ON p.id = rp.permission_id
-                 WHERE r.code = $1",
-                &[&role],
-            )
-            .await
-            .unwrap_or_default();
-        let permissions = if perm_rows.is_empty() {
-            default_permissions_for_role(&role)
-        } else {
-            perm_rows.into_iter().map(|r| r.get::<_, String>(0)).collect()
-        };
+    for user in rows {
+        let perms = fetch_permissions_for_role(&db, &user.role).await;
         list.push(UserDto {
-            id: row.get(0),
-            username: row.get(1),
-            full_name: row.get(2),
-            role,
-            is_active: row.get(4),
-            permissions,
+            id: user.id,
+            username: user.username,
+            full_name: user.full_name,
+            role: user.role,
+            is_active: user.is_active,
+            permissions: perms,
         });
     }
 
@@ -368,68 +386,96 @@ pub async fn create_user_db(
         _ => default_permissions_for_role(&clean_role),
     };
 
-    let mut client = crate::db::connect_db().await?;
-    let tx = client
-        .transaction()
+    let db = crate::db::connect_sea_orm().await?;
+    let tx = db
+        .begin()
         .await
         .map_err(|e| format!("تعذر بدء معاملة إنشاء المستخدم: {}", e))?;
 
-    let dup = tx
-        .query_opt(
-            "SELECT id FROM users WHERE LOWER(username) = $1 LIMIT 1",
-            &[&clean_username],
-        )
+    let dup = users::Entity::find()
+        .filter(Expr::expr(Func::lower(Expr::col(users::Column::Username))).eq(&clean_username))
+        .one(&tx)
         .await
         .map_err(|e| format!("فشل التحقق من تكرار اسم المستخدم: {}", e))?;
     if dup.is_some() {
         return Err(format!("اسم المستخدم '{}' مسجّل مسبقاً.", clean_username));
     }
 
-    let user_row = tx
-        .query_one(
-            "INSERT INTO users (username, full_name, password_hash, role, is_active)
-             VALUES ($1, $2, $3, $4, true)
-             RETURNING id, username, full_name, role, is_active",
-            &[&clean_username, &clean_full_name, &password_hash, &clean_role],
-        )
-        .await
-        .map_err(|e| format!("فشل حفظ المستخدم في قاعدة البيانات: {}", e))?;
+    let inserted_user = users::ActiveModel {
+        username: Set(clean_username.clone()),
+        full_name: Set(clean_full_name),
+        password_hash: Set(password_hash),
+        role: Set(clean_role.clone()),
+        is_active: Set(true),
+        ..Default::default()
+    }
+    .insert(&tx)
+    .await
+    .map_err(|e| format!("فشل حفظ المستخدم في قاعدة البيانات: {}", e))?;
 
-    let new_user_id: i32 = user_row.get(0);
-
-    // ضمان وجود الدور وصلاحياته في الجداول المرجعية
-    let role_row = tx
-        .query_one(
-            "INSERT INTO roles (code, name, is_system)
-             VALUES ($1, $2, true)
-             ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name
-             RETURNING id",
-            &[&clean_role, &role_display_name(&clean_role)],
-        )
+    // ضمان وجود الدور وصلاحياته في الجداول المرجعية عبر SeaORM
+    let role_model = match roles::Entity::find()
+        .filter(roles::Column::Code.eq(&clean_role))
+        .one(&tx)
         .await
-        .map_err(|e| format!("فشل مزامنة الدور '{}': {}", clean_role, e))?;
-    let role_id: i32 = role_row.get(0);
+        .map_err(|e| format!("فشل مزامنة الدور '{}': {}", clean_role, e))?
+    {
+        Some(existing_role) => {
+            let mut active: roles::ActiveModel = existing_role.into();
+            active.name = Set(role_display_name(&clean_role).to_string());
+            active
+                .update(&tx)
+                .await
+                .map_err(|e| format!("فشل تحديث الدور '{}': {}", clean_role, e))?
+        }
+        None => roles::ActiveModel {
+            code: Set(clean_role.clone()),
+            name: Set(role_display_name(&clean_role).to_string()),
+            is_system: Set(true),
+            ..Default::default()
+        }
+        .insert(&tx)
+        .await
+        .map_err(|e| format!("فشل إنشاء الدور '{}': {}", clean_role, e))?,
+    };
 
     for perm_code in &granted_perms {
-        let perm_row = tx
-            .query_one(
-                "INSERT INTO permissions (code, name, module)
-                 VALUES ($1, $1, 'system')
-                 ON CONFLICT (code) DO UPDATE SET code = EXCLUDED.code
-                 RETURNING id",
-                &[perm_code],
-            )
+        let perm_model = match permissions::Entity::find()
+            .filter(permissions::Column::Code.eq(perm_code))
+            .one(&tx)
             .await
-            .map_err(|e| format!("فشل مزامنة الصلاحية '{}': {}", perm_code, e))?;
-        let perm_id: i32 = perm_row.get(0);
-        tx.execute(
-            "INSERT INTO role_permissions (role_id, permission_id)
-             VALUES ($1, $2)
-             ON CONFLICT (role_id, permission_id) DO NOTHING",
-            &[&role_id, &perm_id],
-        )
-        .await
-        .map_err(|e| format!("فشل ربط الصلاحية '{}' بالدور: {}", perm_code, e))?;
+            .map_err(|e| format!("فشل مزامنة الصلاحية '{}': {}", perm_code, e))?
+        {
+            Some(existing_perm) => existing_perm,
+            None => permissions::ActiveModel {
+                code: Set(perm_code.clone()),
+                name: Set(perm_code.clone()),
+                module: Set("system".to_string()),
+                ..Default::default()
+            }
+            .insert(&tx)
+            .await
+            .map_err(|e| format!("فشل إنشاء الصلاحية '{}': {}", perm_code, e))?,
+        };
+
+        let link = role_permissions::ActiveModel {
+            role_id: Set(role_model.id),
+            permission_id: Set(perm_model.id),
+            ..Default::default()
+        };
+        let _ = role_permissions::Entity::insert(link)
+            .on_conflict(
+                OnConflict::columns([
+                    role_permissions::Column::RoleId,
+                    role_permissions::Column::PermissionId,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .do_nothing()
+            .exec(&tx)
+            .await
+            .map_err(|e| format!("فشل ربط الصلاحية '{}' بالدور: {}", perm_code, e))?;
     }
 
     let actor = actor_username
@@ -437,28 +483,25 @@ pub async fn create_user_db(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("admin");
-    tx.execute(
-        "INSERT INTO user_audit_logs (user_id, username, action, details)
-         VALUES ($1, $2, 'user_created', $3)",
-        &[
-            &new_user_id,
-            &actor,
-            &format!("إنشاء حساب '{}' بالدور: {}", clean_username, clean_role),
-        ],
+    log_user_audit(
+        &tx,
+        Some(inserted_user.id),
+        actor,
+        "user_created",
+        Some(format!("إنشاء حساب '{}' بالدور: {}", clean_username, clean_role)),
     )
-    .await
-    .map_err(|e| format!("فشل تسجيل حدث إنشاء المستخدم: {}", e))?;
+    .await?;
 
     tx.commit()
         .await
         .map_err(|e| format!("تعذر تثبيت معاملة إنشاء المستخدم: {}", e))?;
 
     Ok(UserDto {
-        id: new_user_id,
-        username: user_row.get(1),
-        full_name: user_row.get(2),
-        role: user_row.get(3),
-        is_active: user_row.get(4),
+        id: inserted_user.id,
+        username: inserted_user.username,
+        full_name: inserted_user.full_name,
+        role: inserted_user.role,
+        is_active: inserted_user.is_active,
         permissions: granted_perms,
     })
 }
@@ -473,57 +516,56 @@ pub async fn toggle_user_active_db(
         return Err("لا يمكن تعطيل الحساب الحالي أثناء الجلسة النشطة.".to_string());
     }
 
-    let mut client = crate::db::connect_db().await?;
-    let tx = client
-        .transaction()
+    let db = crate::db::connect_sea_orm().await?;
+    let tx = db
+        .begin()
         .await
         .map_err(|e| format!("تعذر بدء معاملة تحديث حالة المستخدم: {}", e))?;
 
-    let row = tx
-        .query_opt(
-            "UPDATE users SET is_active = $2 WHERE id = $1
-             RETURNING id, username, full_name, role, is_active",
-            &[&target_user_id, &is_active],
-        )
+    let existing = users::Entity::find_by_id(target_user_id)
+        .one(&tx)
         .await
-        .map_err(|e| format!("فشل تحديث حالة المستخدم: {}", e))?
+        .map_err(|e| format!("فشل البحث عن المستخدم: {}", e))?
         .ok_or_else(|| format!("المستخدم رقم {} غير موجود.", target_user_id))?;
 
-    let updated_username: String = row.get(1);
-    let updated_role: String = row.get(3);
+    let mut active: users::ActiveModel = existing.into();
+    active.is_active = Set(is_active);
+    let updated = active
+        .update(&tx)
+        .await
+        .map_err(|e| format!("فشل تحديث حالة المستخدم: {}", e))?;
+
     let actor = actor_username
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("admin");
 
-    tx.execute(
-        "INSERT INTO user_audit_logs (user_id, username, action, details)
-         VALUES ($1, $2, 'user_status_updated', $3)",
-        &[
-            &target_user_id,
-            &actor,
-            &format!(
-                "{} حساب المستخدم '{}'",
-                if is_active { "تفعيل" } else { "تعطيل" },
-                updated_username
-            ),
-        ],
+    log_user_audit(
+        &tx,
+        Some(target_user_id),
+        actor,
+        "user_status_updated",
+        Some(format!(
+            "{} حساب المستخدم '{}'",
+            if is_active { "تفعيل" } else { "تعطيل" },
+            updated.username
+        )),
     )
-    .await
-    .map_err(|e| format!("فشل تسجيل حدث تعديل الحالة: {}", e))?;
+    .await?;
 
     tx.commit()
         .await
         .map_err(|e| format!("تعذر تثبيت تحديث حالة المستخدم: {}", e))?;
 
+    let perms = default_permissions_for_role(&updated.role);
     Ok(UserDto {
-        id: row.get(0),
-        username: updated_username,
-        full_name: row.get(2),
-        role: updated_role.clone(),
-        is_active: row.get(4),
-        permissions: default_permissions_for_role(&updated_role),
+        id: updated.id,
+        username: updated.username,
+        full_name: updated.full_name,
+        role: updated.role,
+        is_active: updated.is_active,
+        permissions: perms,
     })
 }
 
@@ -531,7 +573,7 @@ pub async fn list_user_audit_logs_db(
     action: Option<String>,
     search: Option<String>,
 ) -> Result<Vec<UserAuditLogDto>, String> {
-    let client = crate::db::connect_db().await?;
+    let db = crate::db::connect_sea_orm().await?;
     let action_filter = action
         .as_deref()
         .map(str::trim)
@@ -543,28 +585,41 @@ pub async fn list_user_audit_logs_db(
         .filter(|s| !s.is_empty())
         .map(|s| format!("%{}%", s.to_lowercase()));
 
-    let rows = client
-        .query(
-            "SELECT id, user_id, username, action, details, created_at::text
-             FROM user_audit_logs
-             WHERE ($1::text IS NULL OR action = $1)
-               AND ($2::text IS NULL OR LOWER(username) LIKE $2 OR LOWER(COALESCE(details, '')) LIKE $2)
-             ORDER BY id DESC
-             LIMIT 100",
-            &[&action_filter, &search_pattern],
-        )
+    let mut cond = Condition::all();
+    if let Some(act) = action_filter {
+        cond = cond.add(user_audit_logs::Column::Action.eq(act));
+    }
+    if let Some(pat) = search_pattern {
+        cond = cond.add(
+            Condition::any()
+                .add(Expr::expr(Func::lower(Expr::col(user_audit_logs::Column::Username))).like(&pat))
+                .add(
+                    Expr::expr(Func::lower(Func::coalesce([
+                        Expr::col(user_audit_logs::Column::Details).into(),
+                        Expr::val("").into(),
+                    ])))
+                    .like(&pat),
+                ),
+        );
+    }
+
+    let rows = user_audit_logs::Entity::find()
+        .filter(cond)
+        .order_by_desc(user_audit_logs::Column::Id)
+        .limit(100)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب سجل تدقيق المستخدمين: {}", e))?;
 
     Ok(rows
         .into_iter()
         .map(|r| UserAuditLogDto {
-            id: r.get(0),
-            user_id: r.get(1),
-            username: r.get(2),
-            action: r.get(3),
-            details: r.get(4),
-            created_at: r.get(5),
+            id: r.id,
+            user_id: r.user_id,
+            username: r.username,
+            action: r.action,
+            details: r.details,
+            created_at: r.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
         })
         .collect())
 }

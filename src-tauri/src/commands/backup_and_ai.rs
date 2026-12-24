@@ -1,9 +1,17 @@
-use chrono::Local;
+use chrono::{Local, Utc};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::path::PathBuf;
 use tokio::fs;
 use tokio::process::Command;
+
+use crate::entities::backup_logs::{self, BackupStatus};
+use crate::entities::{backup_profiles, users};
 
 fn resolve_pg_tool(program: &str) -> PathBuf {
     let exe_name = if cfg!(windows) && !program.ends_with(".exe") {
@@ -21,6 +29,7 @@ fn resolve_pg_tool(program: &str) -> PathBuf {
 }
 
 fn new_hidden_tokio_command(program: &str) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(resolve_pg_tool(program));
     #[cfg(target_os = "windows")]
     {
@@ -49,7 +58,7 @@ pub struct AiEngineResult {
     pub recommendations: Vec<serde_json::Value>,
 }
 
-/// تسجيل نتيجة النسخ الاحتياطي أو الاستعادة في جدول backup_logs
+/// تسجيل نتيجة النسخ الاحتياطي أو الاستعادة في جدول backup_logs عبر SeaORM
 async fn log_backup_event(
     file_path: &str,
     file_size_bytes: i32,
@@ -57,14 +66,42 @@ async fn log_backup_event(
     engine: &str,
     message: &str,
 ) {
-    if let Ok(client) = crate::db::connect_db().await {
-        let _ = client
-            .execute(
-                "INSERT INTO backup_logs (file_path, file_size_bytes, status, engine, message)
-                 VALUES ($1, $2, $3::backup_status, $4, $5)",
-                &[&file_path, &file_size_bytes, &status, &engine, &message],
-            )
-            .await;
+    if let Ok(db) = crate::db::connect_sea_orm().await {
+        let entry = backup_logs::ActiveModel {
+            file_path: Set(file_path.to_string()),
+            file_size_bytes: Set(file_size_bytes),
+            status: Set(BackupStatus::from_str_lossy(status)),
+            engine: Set(engine.to_string()),
+            message: Set(Some(message.to_string())),
+            ..Default::default()
+        };
+        let _ = entry.insert(&db).await;
+    }
+}
+
+async fn update_profile_last_status(db: &DatabaseConnection, profile_id: i32, status: &str) {
+    if let Ok(Some(model)) = backup_profiles::Entity::find_by_id(profile_id).one(db).await {
+        let mut active: backup_profiles::ActiveModel = model.into();
+        active.last_backup_at = Set(Some(Utc::now().fixed_offset()));
+        active.last_status = Set(Some(status.to_string()));
+        let _ = active.update(db).await;
+    }
+}
+
+fn profile_model_to_dto(m: backup_profiles::Model) -> BackupProfileDto {
+    BackupProfileDto {
+        id: m.id,
+        name: m.name,
+        db_type: m.db_type,
+        host: m.host,
+        port: m.port,
+        database_name: m.database_name,
+        username: m.username,
+        sqlite_file_path: m.sqlite_file_path,
+        backup_dir: m.backup_dir,
+        is_default: m.is_default,
+        last_backup_at: m.last_backup_at.map(|dt| dt.to_rfc3339()),
+        last_status: m.last_status,
     }
 }
 
@@ -96,7 +133,12 @@ pub async fn run_database_backup() -> Result<BackupResult, String> {
         .arg(&file_path)
         .output()
         .await
-        .map_err(|e| format!("تعذر تشغيل أداة pg_dump (تأكد من تثبيت PostgreSQL client): {}", e))?;
+        .map_err(|e| {
+            format!(
+                "تعذر تشغيل أداة pg_dump (تأكد من تثبيت PostgreSQL client): {}",
+                e
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -109,7 +151,10 @@ pub async fn run_database_backup() -> Result<BackupResult, String> {
         .await
         .map_err(|e| format!("تم النسخ ولكن تعذر قراءة معلومات الملف: {}", e))?;
 
-    let msg = format!("تم إنشاء النسخة الاحتياطية لنظام Tars POS بنجاح ({})", filename);
+    let msg = format!(
+        "تم إنشاء النسخة الاحتياطية لنظام Tars POS بنجاح ({})",
+        filename
+    );
     log_backup_event(
         &file_path_str,
         metadata.len() as i32,
@@ -197,7 +242,7 @@ pub async fn invoke_python_ai_engine(task: Option<String>) -> Result<AiEngineRes
 }
 
 // ==========================================
-// إدارة بروفايلات النسخ الاحتياطي لقواعد البيانات المتعددة
+// إدارة بروفايلات النسخ الاحتياطي لقواعد البيانات المتعددة (SeaORM)
 // ==========================================
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -246,38 +291,18 @@ pub struct BackupLogDto {
 }
 
 pub async fn list_backup_profiles_db() -> Result<Vec<BackupProfileDto>, String> {
-    let client = crate::db::connect_db().await?;
-    crate::db::ensure_accounting_schema(&client).await?;
+    crate::db::ensure_accounting_schema_sea().await?;
+    let db = crate::db::connect_sea_orm().await?;
 
-    let rows = client
-        .query(
-            "SELECT id, name, db_type, host, port, database_name, username, sqlite_file_path,
-                    backup_dir, is_default, last_backup_at::text, last_status
-             FROM backup_profiles
-             WHERE is_active = true
-             ORDER BY is_default DESC, id ASC",
-            &[],
-        )
+    let rows = backup_profiles::Entity::find()
+        .filter(backup_profiles::Column::IsActive.eq(true))
+        .order_by_desc(backup_profiles::Column::IsDefault)
+        .order_by_asc(backup_profiles::Column::Id)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب إعدادات النسخ الاحتياطي: {}", e))?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| BackupProfileDto {
-            id: r.get(0),
-            name: r.get(1),
-            db_type: r.get(2),
-            host: r.get(3),
-            port: r.get(4),
-            database_name: r.get(5),
-            username: r.get(6),
-            sqlite_file_path: r.get(7),
-            backup_dir: r.get(8),
-            is_default: r.get(9),
-            last_backup_at: r.get(10),
-            last_status: r.get(11),
-        })
-        .collect())
+    Ok(rows.into_iter().map(profile_model_to_dto).collect())
 }
 
 pub async fn save_backup_profile_db(
@@ -300,8 +325,8 @@ pub async fn save_backup_profile_db(
         return Err("يرجى تحديد مسار ملف قاعدة بيانات SQLite.".to_string());
     }
 
-    let client = crate::db::connect_db().await?;
-    crate::db::ensure_accounting_schema(&client).await?;
+    crate::db::ensure_accounting_schema_sea().await?;
+    let db = crate::db::connect_sea_orm().await?;
 
     let backup_dir = if req.backup_dir.trim().is_empty() {
         "./backups".to_string()
@@ -310,82 +335,64 @@ pub async fn save_backup_profile_db(
     };
 
     if req.is_default {
-        let _ = client
-            .execute("UPDATE backup_profiles SET is_default = false", &[])
+        let _ = backup_profiles::Entity::update_many()
+            .col_expr(backup_profiles::Column::IsDefault, Expr::value(false))
+            .exec(&db)
             .await;
     }
 
-    let row = if let Some(id) = req.id {
-        client
-            .query_one(
-                "UPDATE backup_profiles
-                 SET name = $2, db_type = $3, host = $4, port = $5, database_name = $6,
-                     username = $7, password = COALESCE($8, password), sqlite_file_path = $9,
-                     backup_dir = $10, is_default = $11
-                 WHERE id = $1
-                 RETURNING id, name, db_type, host, port, database_name, username, sqlite_file_path,
-                           backup_dir, is_default, last_backup_at::text, last_status",
-                &[
-                    &id,
-                    &req.name.trim(),
-                    &req.db_type,
-                    &req.host,
-                    &req.port,
-                    &req.database_name,
-                    &req.username,
-                    &req.password,
-                    &req.sqlite_file_path,
-                    &backup_dir,
-                    &req.is_default,
-                ],
-            )
+    let saved = if let Some(id) = req.id {
+        let existing = backup_profiles::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .map_err(|e| format!("فشل قراءة بروفايل النسخ الاحتياطي: {}", e))?
+            .ok_or_else(|| format!("بروفايل النسخ الاحتياطي رقم {} غير موجود.", id))?;
+
+        let mut active: backup_profiles::ActiveModel = existing.into();
+        active.name = Set(req.name.trim().to_string());
+        active.db_type = Set(req.db_type);
+        active.host = Set(req.host);
+        active.port = Set(req.port);
+        active.database_name = Set(req.database_name);
+        active.username = Set(req.username);
+        if req.password.is_some() {
+            active.password = Set(req.password);
+        }
+        active.sqlite_file_path = Set(req.sqlite_file_path);
+        active.backup_dir = Set(backup_dir);
+        active.is_default = Set(req.is_default);
+
+        active
+            .update(&db)
             .await
             .map_err(|e| format!("فشل تحديث بروفايل النسخ الاحتياطي: {}", e))?
     } else {
-        client
-            .query_one(
-                "INSERT INTO backup_profiles
-                 (name, db_type, host, port, database_name, username, password, sqlite_file_path, backup_dir, is_default)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                 RETURNING id, name, db_type, host, port, database_name, username, sqlite_file_path,
-                           backup_dir, is_default, last_backup_at::text, last_status",
-                &[
-                    &req.name.trim(),
-                    &req.db_type,
-                    &req.host,
-                    &req.port,
-                    &req.database_name,
-                    &req.username,
-                    &req.password,
-                    &req.sqlite_file_path,
-                    &backup_dir,
-                    &req.is_default,
-                ],
-            )
-            .await
-            .map_err(|e| format!("فشل إنشاء بروفايل النسخ الاحتياطي: {}", e))?
+        backup_profiles::ActiveModel {
+            name: Set(req.name.trim().to_string()),
+            db_type: Set(req.db_type),
+            host: Set(req.host),
+            port: Set(req.port),
+            database_name: Set(req.database_name),
+            username: Set(req.username),
+            password: Set(req.password),
+            sqlite_file_path: Set(req.sqlite_file_path),
+            backup_dir: Set(backup_dir),
+            is_default: Set(req.is_default),
+            is_active: Set(true),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .map_err(|e| format!("فشل إنشاء بروفايل النسخ الاحتياطي: {}", e))?
     };
 
-    Ok(BackupProfileDto {
-        id: row.get(0),
-        name: row.get(1),
-        db_type: row.get(2),
-        host: row.get(3),
-        port: row.get(4),
-        database_name: row.get(5),
-        username: row.get(6),
-        sqlite_file_path: row.get(7),
-        backup_dir: row.get(8),
-        is_default: row.get(9),
-        last_backup_at: row.get(10),
-        last_status: row.get(11),
-    })
+    Ok(profile_model_to_dto(saved))
 }
 
 pub async fn delete_backup_profile_db(profile_id: i32) -> Result<(), String> {
-    let client = crate::db::connect_db().await?;
-    client
-        .execute("DELETE FROM backup_profiles WHERE id = $1", &[&profile_id])
+    let db = crate::db::connect_sea_orm().await?;
+    backup_profiles::Entity::delete_by_id(profile_id)
+        .exec(&db)
         .await
         .map_err(|e| format!("فشل حذف البروفايل: {}", e))?;
     Ok(())
@@ -393,28 +400,24 @@ pub async fn delete_backup_profile_db(profile_id: i32) -> Result<(), String> {
 
 /// تنفيذ نسخة احتياطية فورية لبروفايل محدد (PostgreSQL / SQLite / MySQL)
 pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, String> {
-    let client = crate::db::connect_db().await?;
-    crate::db::ensure_accounting_schema(&client).await?;
+    crate::db::ensure_accounting_schema_sea().await?;
+    let db = crate::db::connect_sea_orm().await?;
 
-    let row = client
-        .query_opt(
-            "SELECT name, db_type, host, port, database_name, username, password, sqlite_file_path, backup_dir
-             FROM backup_profiles WHERE id = $1",
-            &[&profile_id],
-        )
+    let profile = backup_profiles::Entity::find_by_id(profile_id)
+        .one(&db)
         .await
         .map_err(|e| format!("خطأ في قراءة بروفايل النسخ الاحتياطي: {}", e))?
         .ok_or_else(|| format!("بروفايل النسخ الاحتياطي رقم {} غير موجود.", profile_id))?;
 
-    let name: String = row.get(0);
-    let db_type: String = row.get(1);
-    let host: Option<String> = row.get(2);
-    let port: Option<i32> = row.get(3);
-    let db_name: Option<String> = row.get(4);
-    let username: Option<String> = row.get(5);
-    let password: Option<String> = row.get(6);
-    let sqlite_path: Option<String> = row.get(7);
-    let backup_dir_str: String = row.get(8);
+    let name = profile.name;
+    let db_type = profile.db_type;
+    let host = profile.host;
+    let port = profile.port;
+    let db_name = profile.database_name;
+    let username = profile.username;
+    let password = profile.password;
+    let sqlite_path = profile.sqlite_file_path;
+    let backup_dir_str = profile.backup_dir;
 
     let backup_dir = PathBuf::from(&backup_dir_str);
     fs::create_dir_all(&backup_dir)
@@ -425,7 +428,13 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
     let timestamp = now.format("%Y%m%d_%H%M%S").to_string();
     let safe_name: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
 
     let (file_path, engine) = match db_type.as_str() {
@@ -438,8 +447,8 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 .map(|h| if h.eq_ignore_ascii_case("localhost") { "127.0.0.1" } else { h });
 
             let mut cmd = new_hidden_tokio_command("pg_dump");
-            if let (Some(h), Some(db)) = (normalized_host, db_name.as_deref()) {
-                if !h.is_empty() && !db.trim().is_empty() {
+            if let (Some(h), Some(db_n)) = (normalized_host, db_name.as_deref()) {
+                if !h.is_empty() && !db_n.trim().is_empty() {
                     cmd.arg("-h").arg(h);
                     if let Some(p) = port {
                         cmd.arg("-p").arg(p.to_string());
@@ -450,7 +459,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                     if let Some(pw) = password.as_deref().filter(|s| !s.is_empty()) {
                         cmd.env("PGPASSWORD", pw);
                     }
-                    cmd.arg(db.trim());
+                    cmd.arg(db_n.trim());
                 } else if let Ok(url) = env::var("DATABASE_URL") {
                     cmd.arg("--dbname").arg(url);
                 }
@@ -470,7 +479,6 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 .await
                 .map_err(|e| format!("تعذر تشغيل pg_dump: {}", e))?;
 
-            // مسار احتياطي تلقائي: إذا كان البروفايل المحلي مسجلاً باسم مستخدم قديم (مثل postgres بدلاً من tars_user)، أعد المحاولة بمستخدم tars_user أو DATABASE_URL
             if !output.status.success() {
                 let is_local_tars = normalized_host
                     .map(|h| h == "127.0.0.1" || h.is_empty())
@@ -503,12 +511,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                 let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 log_backup_event(&file_path.to_string_lossy(), 0, "failed", "pg_dump", &err_msg)
                     .await;
-                let _ = client
-                    .execute(
-                        "UPDATE backup_profiles SET last_backup_at = NOW(), last_status = 'failed' WHERE id = $1",
-                        &[&profile_id],
-                    )
-                    .await;
+                update_profile_last_status(&db, profile_id, "failed").await;
                 return Err(format!("فشل نسخ PostgreSQL: {}", err_msg));
             }
             (file_path, "pg_dump")
@@ -530,18 +533,13 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
                     &err_msg,
                 )
                 .await;
-                let _ = client
-                    .execute(
-                        "UPDATE backup_profiles SET last_backup_at = NOW(), last_status = 'failed' WHERE id = $1",
-                        &[&profile_id],
-                    )
-                    .await;
+                update_profile_last_status(&db, profile_id, "failed").await;
                 return Err(err_msg);
             }
             (file_path, "sqlite_copy")
         }
         "mysql" => {
-            let db = db_name
+            let db_n = db_name
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -562,7 +560,7 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
             }
             cmd.arg("--single-transaction")
                 .arg(format!("--result-file={}", file_path.to_string_lossy()))
-                .arg(db);
+                .arg(db_n);
 
             let output = cmd
                 .output()
@@ -571,14 +569,15 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
 
             if !output.status.success() {
                 let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                log_backup_event(&file_path.to_string_lossy(), 0, "failed", "mysqldump", &err_msg)
-                    .await;
-                let _ = client
-                    .execute(
-                        "UPDATE backup_profiles SET last_backup_at = NOW(), last_status = 'failed' WHERE id = $1",
-                        &[&profile_id],
-                    )
-                    .await;
+                log_backup_event(
+                    &file_path.to_string_lossy(),
+                    0,
+                    "failed",
+                    "mysqldump",
+                    &err_msg,
+                )
+                .await;
+                update_profile_last_status(&db, profile_id, "failed").await;
                 return Err(format!("فشل نسخ MySQL/MariaDB: {}", err_msg));
             }
             (file_path, "mysqldump")
@@ -592,13 +591,15 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
     let file_path_str = file_path.to_string_lossy().to_string();
     let msg = format!("تم إنشاء النسخة الاحتياطية بنجاح ({}) عبر {}", name, engine);
 
-    log_backup_event(&file_path_str, metadata.len() as i32, "success", engine, &msg).await;
-    let _ = client
-        .execute(
-            "UPDATE backup_profiles SET last_backup_at = NOW(), last_status = 'success' WHERE id = $1",
-            &[&profile_id],
-        )
-        .await;
+    log_backup_event(
+        &file_path_str,
+        metadata.len() as i32,
+        "success",
+        engine,
+        &msg,
+    )
+    .await;
+    update_profile_last_status(&db, profile_id, "success").await;
 
     Ok(BackupResult {
         success: true,
@@ -610,26 +611,24 @@ pub async fn run_profile_backup_db(profile_id: i32) -> Result<BackupResult, Stri
 }
 
 pub async fn get_backup_logs_db() -> Result<Vec<BackupLogDto>, String> {
-    let client = crate::db::connect_db().await?;
-    let rows = client
-        .query(
-            "SELECT id, file_path, file_size_bytes, status::text, engine, message, created_at::text
-             FROM backup_logs ORDER BY id DESC LIMIT 25",
-            &[],
-        )
+    let db = crate::db::connect_sea_orm().await?;
+    let rows = backup_logs::Entity::find()
+        .order_by_desc(backup_logs::Column::Id)
+        .limit(25)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب سجل النسخ الاحتياطي: {}", e))?;
 
     Ok(rows
         .into_iter()
         .map(|r| BackupLogDto {
-            id: r.get(0),
-            file_path: r.get(1),
-            file_size_bytes: r.get(2),
-            status: r.get(3),
-            engine: r.get(4),
-            message: r.get(5),
-            created_at: r.get(6),
+            id: r.id,
+            file_path: r.file_path,
+            file_size_bytes: r.file_size_bytes,
+            status: r.status.as_str().to_string(),
+            engine: r.engine,
+            message: r.message,
+            created_at: r.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
         })
         .collect())
 }
@@ -668,19 +667,18 @@ pub async fn reset_all_operational_data_db(
         }
     }
 
-    let mut client = crate::db::connect_db().await?;
-    let admin_rows = client
-        .query(
-            "SELECT id, password_hash FROM users WHERE role = 'admin' AND is_active = true",
-            &[],
-        )
+    let db = crate::db::connect_sea_orm().await?;
+    let admin_rows = users::Entity::find()
+        .filter(users::Column::Role.eq("admin"))
+        .filter(users::Column::IsActive.eq(true))
+        .all(&db)
         .await
         .map_err(|e| format!("فشل التحقق من حساب الأدمن: {}", e))?;
 
     let mut verified = false;
-    for row in admin_rows {
-        let hash: String = row.get(1);
-        if crate::commands::auth::verify_password_impl(&secret, &hash).unwrap_or(false) {
+    for user in admin_rows {
+        if crate::commands::auth::verify_password_impl(&secret, &user.password_hash).unwrap_or(false)
+        {
             verified = true;
             break;
         }
@@ -708,13 +706,16 @@ pub async fn reset_all_operational_data_db(
     }
 
     // 1. أخذ نسخة احتياطية تلقائية قبل المسح كإجراء أمان
-    let backup = run_database_backup()
-        .await
-        .map_err(|e| format!("تعذر أخذ النسخة الاحتياطية التلقائية قبل المسح (تم إلغاء الحذف للأمان): {}", e))?;
+    let backup = run_database_backup().await.map_err(|e| {
+        format!(
+            "تعذر أخذ النسخة الاحتياطية التلقائية قبل المسح (تم إلغاء الحذف للأمان): {}",
+            e
+        )
+    })?;
 
     // 2. مسح الجداول التشغيلية داخل معاملة ACID مع الحفاظ على المستخدمين والإعدادات والترخيص
-    let tx = client
-        .transaction()
+    let tx = db
+        .begin()
         .await
         .map_err(|e| format!("تعذر بدء معاملة مسح البيانات: {}", e))?;
 
@@ -747,17 +748,16 @@ pub async fn reset_all_operational_data_db(
         RESTART IDENTITY CASCADE;
     ";
 
-    tx.batch_execute(truncate_sql)
+    tx.execute_unprepared(truncate_sql)
         .await
         .map_err(|e| format!("فشل مسح البيانات التشغيلية: {}", e))?;
 
     let _ = tx
-        .execute("UPDATE treasury_accounts SET balance = 0.00, updated_at = NOW()", &[])
+        .execute_unprepared("UPDATE treasury_accounts SET balance = 0.00, updated_at = NOW()")
         .await;
     let _ = tx
-        .execute(
+        .execute_unprepared(
             "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S' AND relname = 'sales_invoice_seq') THEN PERFORM setval('sales_invoice_seq', 1, false); END IF; END $$;",
-            &[],
         )
         .await;
 

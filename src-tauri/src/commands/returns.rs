@@ -1,14 +1,26 @@
-use crate::db::{connect_db, ensure_accounting_schema};
+use crate::commands::operations::post_journal_entry_sea;
+use crate::db::{connect_sea_orm, ensure_accounting_schema_sea};
+use crate::entities::daily_closings::{self, ShiftStatus};
+use crate::entities::enums::{InvoiceStatus, ProductType, StockMovementType, TreasuryTxType};
+use crate::entities::{
+    customers, payment_methods, products, purchase_invoice_items, purchase_invoices,
+    purchase_return_items, purchase_returns, sales_invoice_items, sales_invoices,
+    sales_return_items, sales_returns, stock_movements, suppliers, treasury_accounts,
+    treasury_transactions, warehouse_stock, warehouses,
+};
 use crate::financial_validator::{
     build_purchase_return_journal_lines, build_sales_return_journal_lines, parse_positive_decimal,
-    validate_double_entry, validate_return_quantity, JournalLineSpec,
+    validate_return_quantity,
 };
-use chrono::Utc;
+use chrono::{Local, Utc};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
-use tokio_postgres::Transaction;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,25 +119,28 @@ pub struct ReturnsBootstrapData {
     pub recent_returns: Vec<ReturnRecordDto>,
 }
 
-async fn require_open_shift_tx(
-    tx: &Transaction<'_>,
+fn fmt_dec2(d: Decimal) -> String {
+    format!("{:.2}", d.round_dp(2))
+}
+
+pub(crate) async fn require_open_shift_sea<C: ConnectionTrait>(
+    tx: &C,
     requested_shift_id: Option<i32>,
 ) -> Result<i32, String> {
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = Local::now().format("%Y-%m-%d").to_string();
     if let Some(shift_id) = requested_shift_id {
-        let row = tx
-            .query_opt(
-                "SELECT id, status::text, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) FROM daily_closings WHERE id = $1 FOR UPDATE",
-                &[&shift_id],
-            )
+        let dc = daily_closings::Entity::find_by_id(shift_id)
+            .one(tx)
             .await
             .map_err(|e| format!("خطأ في التحقق من حالة اليومية: {}", e))?
             .ok_or_else(|| format!("لم يتم العثور على اليومية رقم {}", shift_id))?;
 
-        let status: String = row.get(1);
-        let bdate: String = row.get(2);
-        if status != "open" {
-            return Err("اليومية مغلقة ولا يمكن تسجيل مرتجع عليها.".to_string());
+        let bdate = dc
+            .business_date
+            .clone()
+            .unwrap_or_else(|| dc.opened_at.format("%Y-%m-%d").to_string());
+        if dc.status != ShiftStatus::Open {
+            return Err("اليومية مغلقة ولا يمكن تسجيل العملية عليها.".to_string());
         }
         if bdate != today {
             return Err(format!(
@@ -134,97 +149,40 @@ async fn require_open_shift_tx(
             ));
         }
         Ok(shift_id)
-    } else if let Some(row) = tx
-        .query_opt(
-            "SELECT id, COALESCE(business_date, to_char(opened_at, 'YYYY-MM-DD')) FROM daily_closings WHERE status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-            &[],
-        )
+    } else if let Some(dc) = daily_closings::Entity::find()
+        .filter(daily_closings::Column::Status.eq(ShiftStatus::Open))
+        .order_by_desc(daily_closings::Column::Id)
+        .one(tx)
         .await
         .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
     {
-        let shift_id: i32 = row.get(0);
-        let bdate: String = row.get(1);
+        let bdate = dc
+            .business_date
+            .clone()
+            .unwrap_or_else(|| dc.opened_at.format("%Y-%m-%d").to_string());
         if bdate != today {
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً.",
                 bdate, bdate
             ));
         }
-        Ok(shift_id)
+        Ok(dc.id)
     } else {
-        let created = tx
-            .query_one(
-                "INSERT INTO daily_closings (business_date, opening_cash_balance, status) VALUES ($1, 0.00, 'open'::shift_status) RETURNING id",
-                &[&today],
-            )
-            .await
-            .map_err(|e| format!("تعذر فتح يومية اليوم تلقائياً للمرتجع: {}", e))?;
-        Ok(created.get(0))
-    }
-}
-
-async fn post_journal_entry_tx(
-    tx: &Transaction<'_>,
-    entry_number: &str,
-    reference_type: &str,
-    reference_id: i32,
-    daily_closing_id: Option<i32>,
-    description: &str,
-    created_by_user_id: Option<i32>,
-    lines: &[JournalLineSpec],
-) -> Result<i32, String> {
-    let (total_debit, total_credit) = validate_double_entry(lines)?;
-
-    let je_row = tx
-        .query_one(
-            "INSERT INTO journal_entries
-             (entry_number, reference_type, reference_id, daily_closing_id, description, total_debit, total_credit, created_by_user_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             RETURNING id",
-            &[
-                &entry_number,
-                &reference_type,
-                &reference_id,
-                &daily_closing_id,
-                &description,
-                &total_debit,
-                &total_credit,
-                &created_by_user_id,
-            ],
-        )
+        let created = daily_closings::ActiveModel {
+            business_date: Set(Some(today)),
+            opening_cash_balance: Set(dec!(0.00)),
+            status: Set(ShiftStatus::Open),
+            ..Default::default()
+        }
+        .insert(tx)
         .await
-        .map_err(|e| format!("فشل إنشاء رأس قيد المرتجع: {}", e))?;
-
-    let journal_entry_id: i32 = je_row.get(0);
-
-    for line in lines {
-        let acc_row = tx
-            .query_opt(
-                "SELECT id FROM accounts WHERE code = $1 AND is_active = true LIMIT 1",
-                &[&line.account_code],
-            )
-            .await
-            .map_err(|e| format!("خطأ في جلب الحساب {}: {}", line.account_code, e))?
-            .ok_or_else(|| format!("الحساب '{}' غير موجود.", line.account_code))?;
-
-        let account_id: i32 = acc_row.get(0);
-        let debit = line.debit.round_dp(2);
-        let credit = line.credit.round_dp(2);
-
-        tx.execute(
-            "INSERT INTO journal_lines (journal_entry_id, account_id, debit, credit, description)
-             VALUES ($1, $2, $3, $4, $5)",
-            &[&journal_entry_id, &account_id, &debit, &credit, &line.description],
-        )
-        .await
-        .map_err(|e| format!("فشل حفظ سطر قيد المرتجع: {}", e))?;
+        .map_err(|e| format!("تعذر فتح يومية اليوم تلقائياً: {}", e))?;
+        Ok(created.id)
     }
-
-    Ok(journal_entry_id)
 }
 
 // ==========================================
-// 1. مرتجع المبيعات (Sales Return)
+// 1. مرتجع المبيعات (Sales Return — SeaORM)
 // ==========================================
 
 pub async fn create_sales_return_db(
@@ -243,35 +201,32 @@ pub async fn create_sales_return_db(
         return Err("مرتجع التحويل البنكي يتطلب إدخال رقم مرجع التحويل.".to_string());
     }
 
-    let mut client = connect_db().await?;
-    ensure_accounting_schema(&client).await?;
-
-    let tx = client
-        .transaction()
+    ensure_accounting_schema_sea().await?;
+    let db = connect_sea_orm().await?;
+    let tx = db
+        .begin()
         .await
         .map_err(|e| format!("فشل بدء معاملة مرتجع المبيعات: {}", e))?;
 
-    let shift_id = require_open_shift_tx(&tx, req.daily_closing_id).await?;
+    let shift_id = require_open_shift_sea(&tx, req.daily_closing_id).await?;
 
     let warehouse_id = match req.warehouse_id {
         Some(id) => id,
-        None => {
-            let wh = tx
-                .query_opt(
-                    "SELECT id FROM warehouses WHERE is_active = true ORDER BY is_main DESC, id ASC LIMIT 1",
-                    &[],
-                )
-                .await
-                .map_err(|e| format!("خطأ في جلب المخزن: {}", e))?
-                .ok_or_else(|| "لا يوجد مخزن مفعّل.".to_string())?;
-            wh.get(0)
-        }
+        None => warehouses::Entity::find()
+            .filter(warehouses::Column::IsActive.eq(true))
+            .order_by_desc(warehouses::Column::IsMain)
+            .order_by_asc(warehouses::Column::Id)
+            .one(&tx)
+            .await
+            .map_err(|e| format!("خطأ في جلب المخزن: {}", e))?
+            .ok_or_else(|| "لا يوجد مخزن مفعّل.".to_string())?
+            .id,
     };
 
     struct ResolvedReturnItem {
         product_id: i32,
         product_name: String,
-        product_type: String,
+        product_type: ProductType,
         quantity: Decimal,
         unit_cost: Decimal,
         unit_price: Decimal,
@@ -286,44 +241,44 @@ pub async fn create_sales_return_db(
         let qty = parse_positive_decimal(&item.quantity, "item.quantity")?;
         let unit_price = parse_positive_decimal(&item.unit_price, "item.unitPrice")?;
 
-        let prod_row = tx
-            .query_opt(
-                "SELECT name, product_type::text, cost_price::text FROM products WHERE id = $1",
-                &[&item.product_id],
-            )
+        let prod = products::Entity::find_by_id(item.product_id)
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في قراءة الصنف: {}", e))?
             .ok_or_else(|| format!("الصنف رقم {} غير موجود.", item.product_id))?;
 
-        let product_name: String = prod_row.get(0);
-        let product_type: String = prod_row.get(1);
-        let cost_str: String = prod_row.get(2);
-        let unit_cost = Decimal::from_str(&cost_str).unwrap_or(dec!(0));
+        let product_name = prod.name;
+        let product_type = prod.product_type;
+        let unit_cost = prod.cost_price;
 
-        // التحقق من الكمية المتاحة للإرجاع إذا ارتبط المرتجع بفاتورة أصلية
         if let Some(orig_id) = req.original_invoice_id {
-            let sold_row = tx
-                .query_opt(
-                    "SELECT COALESCE(SUM(quantity), 0)::text FROM sales_invoice_items WHERE invoice_id = $1 AND product_id = $2",
-                    &[&orig_id, &item.product_id],
-                )
+            let sold_items = sales_invoice_items::Entity::find()
+                .filter(sales_invoice_items::Column::InvoiceId.eq(orig_id))
+                .filter(sales_invoice_items::Column::ProductId.eq(item.product_id))
+                .all(&tx)
                 .await
                 .map_err(|e| format!("خطأ في فحص الفاتورة الأصلية: {}", e))?;
-            let orig_qty = sold_row
-                .map(|r| Decimal::from_str(&r.get::<_, String>(0)).unwrap_or(dec!(0)))
-                .unwrap_or(dec!(0));
+            let orig_qty: Decimal = sold_items.iter().map(|i| i.quantity).sum();
 
-            let ret_row = tx
-                .query_one(
-                    "SELECT COALESCE(SUM(sri.quantity), 0)::text
-                     FROM sales_return_items sri
-                     JOIN sales_returns sr ON sr.id = sri.sales_return_id
-                     WHERE sr.original_invoice_id = $1 AND sri.product_id = $2",
-                    &[&orig_id, &item.product_id],
-                )
+            let prev_returns = sales_returns::Entity::find()
+                .filter(sales_returns::Column::OriginalInvoiceId.eq(orig_id))
+                .all(&tx)
                 .await
                 .map_err(|e| format!("خطأ في فحص المرتجعات السابقة: {}", e))?;
-            let already_ret = Decimal::from_str(&ret_row.get::<_, String>(0)).unwrap_or(dec!(0));
+            let prev_ids: Vec<i32> = prev_returns.iter().map(|r| r.id).collect();
+            let already_ret: Decimal = if prev_ids.is_empty() {
+                dec!(0)
+            } else {
+                sales_return_items::Entity::find()
+                    .filter(sales_return_items::Column::SalesReturnId.is_in(prev_ids))
+                    .filter(sales_return_items::Column::ProductId.eq(item.product_id))
+                    .all(&tx)
+                    .await
+                    .map_err(|e| format!("خطأ في فحص بنود المرتجعات السابقة: {}", e))?
+                    .iter()
+                    .map(|ri| ri.quantity)
+                    .sum()
+            };
 
             validate_return_quantity(qty, already_ret, orig_qty, &product_name)?;
         }
@@ -348,160 +303,153 @@ pub async fn create_sales_return_db(
     let now_ts = Utc::now().format("%Y%m%d%H%M%S%3f").to_string();
     let return_number = format!("SRET-{}", now_ts);
 
-    let ret_row = tx
-        .query_one(
-            "INSERT INTO sales_returns
-             (return_number, original_invoice_id, customer_id, warehouse_id, daily_closing_id, refund_method, total_amount, reference_number, notes, created_by_user_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             RETURNING id",
-            &[
-                &return_number,
-                &req.original_invoice_id,
-                &req.customer_id,
-                &warehouse_id,
-                &shift_id,
-                &req.refund_method,
-                &total_amount,
-                &req.reference_number,
-                &req.notes,
-                &req.created_by_user_id,
-            ],
-        )
-        .await
-        .map_err(|e| format!("فشل حفظ مرتجع المبيعات: {}", e))?;
+    let inserted_ret = sales_returns::ActiveModel {
+        return_number: Set(return_number.clone()),
+        original_invoice_id: Set(req.original_invoice_id),
+        customer_id: Set(req.customer_id),
+        warehouse_id: Set(warehouse_id),
+        daily_closing_id: Set(shift_id),
+        refund_method: Set(req.refund_method.clone()),
+        total_amount: Set(total_amount),
+        reference_number: Set(req.reference_number.clone()),
+        notes: Set(req.notes.clone()),
+        created_by_user_id: Set(req.created_by_user_id),
+        ..Default::default()
+    }
+    .insert(&tx)
+    .await
+    .map_err(|e| format!("فشل حفظ مرتجع المبيعات: {}", e))?;
 
-    let return_id: i32 = ret_row.get(0);
+    let return_id = inserted_ret.id;
+    let now_naive = Local::now().naive_local();
 
-    // إعادة المخزون وتسجيل حركات return_in
     for item in &resolved {
-        tx.execute(
-            "INSERT INTO sales_return_items
-             (sales_return_id, product_id, quantity, unit_cost, unit_price, line_total)
-             VALUES ($1, $2, $3, $4, $5, $6)",
-            &[
-                &return_id,
-                &item.product_id,
-                &item.quantity,
-                &item.unit_cost,
-                &item.unit_price,
-                &item.line_total,
-            ],
-        )
+        sales_return_items::ActiveModel {
+            sales_return_id: Set(return_id),
+            product_id: Set(item.product_id),
+            quantity: Set(item.quantity),
+            unit_cost: Set(item.unit_cost),
+            unit_price: Set(item.unit_price),
+            line_total: Set(item.line_total),
+            ..Default::default()
+        }
+        .insert(&tx)
         .await
         .map_err(|e| format!("فشل حفظ بند مرتجع المبيعات: {}", e))?;
 
-        if item.product_type != "service" {
-            let stock_row = tx
-                .query_opt(
-                    "SELECT id, quantity::text FROM warehouse_stock WHERE warehouse_id = $1 AND product_id = $2 FOR UPDATE",
-                    &[&warehouse_id, &item.product_id],
-                )
+        if item.product_type != ProductType::Service {
+            let existing_stock = warehouse_stock::Entity::find()
+                .filter(warehouse_stock::Column::WarehouseId.eq(warehouse_id))
+                .filter(warehouse_stock::Column::ProductId.eq(item.product_id))
+                .one(&tx)
                 .await
                 .map_err(|e| format!("خطأ في قراءة المخزون: {}", e))?;
 
-            let new_qty = if let Some(row) = stock_row {
-                let stock_id: i32 = row.get(0);
-                let cur = Decimal::from_str(&row.get::<_, String>(1)).unwrap_or(dec!(0));
-                let updated = (cur + item.quantity).round_dp(3);
-                tx.execute(
-                    "UPDATE warehouse_stock SET quantity = $2, updated_at = NOW() WHERE id = $1",
-                    &[&stock_id, &updated],
-                )
-                .await
-                .map_err(|e| format!("فشل تحديث المخزون: {}", e))?;
-                updated
-            } else {
-                tx.execute(
-                    "INSERT INTO warehouse_stock (warehouse_id, product_id, quantity) VALUES ($1, $2, $3)",
-                    &[&warehouse_id, &item.product_id, &item.quantity],
-                )
-                .await
-                .map_err(|e| format!("فشل إضافة رصيد مخزون للمرتجع: {}", e))?;
-                item.quantity
+            let new_qty = match existing_stock {
+                Some(st) => {
+                    let updated = (st.quantity + item.quantity).round_dp(3);
+                    let mut active: warehouse_stock::ActiveModel = st.into();
+                    active.quantity = Set(updated);
+                    active.updated_at = Set(now_naive);
+                    active
+                        .update(&tx)
+                        .await
+                        .map_err(|e| format!("فشل تحديث المخزون: {}", e))?;
+                    updated
+                }
+                None => {
+                    warehouse_stock::ActiveModel {
+                        warehouse_id: Set(warehouse_id),
+                        product_id: Set(item.product_id),
+                        quantity: Set(item.quantity),
+                        updated_at: Set(now_naive),
+                        ..Default::default()
+                    }
+                    .insert(&tx)
+                    .await
+                    .map_err(|e| format!("فشل إضافة رصيد مخزون للمرتجع: {}", e))?;
+                    item.quantity
+                }
             };
 
-            tx.execute(
-                "INSERT INTO stock_movements
-                 (warehouse_id, product_id, movement_type, quantity_change, quantity_after, reference_type, reference_id, notes, created_by_user_id)
-                 VALUES ($1, $2, 'return_in'::stock_movement_type, $3, $4, 'sales_return', $5, $6, $7)",
-                &[
-                    &warehouse_id,
-                    &item.product_id,
-                    &item.quantity,
-                    &new_qty,
-                    &return_id,
-                    &format!("مرتجع مبيعات {} ({})", return_number, item.product_name),
-                    &req.created_by_user_id,
-                ],
-            )
+            stock_movements::ActiveModel {
+                warehouse_id: Set(warehouse_id),
+                product_id: Set(item.product_id),
+                movement_type: Set(StockMovementType::ReturnIn),
+                quantity_change: Set(item.quantity),
+                quantity_after: Set(new_qty),
+                reference_type: Set(Some("sales_return".to_string())),
+                reference_id: Set(Some(return_id)),
+                notes: Set(Some(format!(
+                    "مرتجع مبيعات {} ({})",
+                    return_number, item.product_name
+                ))),
+                created_by_user_id: Set(req.created_by_user_id),
+                ..Default::default()
+            }
+            .insert(&tx)
             .await
             .map_err(|e| format!("فشل تسجيل حركة المخزون: {}", e))?;
         }
     }
 
-    // تسوية الدفع (صرف كاش/تحويل من الخزينة أو تخفيض دين العميل)
     if req.refund_method == "credit_offset" {
         let customer_id = req.customer_id.ok_or_else(|| {
             "تسوية المرتجع من رصيد العميل تتطلب تحديد العميل.".to_string()
         })?;
-        let cust_row = tx
-            .query_opt(
-                "SELECT current_debt::text FROM customers WHERE id = $1 FOR UPDATE",
-                &[&customer_id],
-            )
+        let cust = customers::Entity::find_by_id(customer_id)
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في قراءة دين العميل: {}", e))?
             .ok_or_else(|| "العميل غير موجود.".to_string())?;
-        let cur_debt = Decimal::from_str(&cust_row.get::<_, String>(0)).unwrap_or(dec!(0));
-        let new_debt = (cur_debt - total_amount).max(dec!(0)).round_dp(2);
-        tx.execute(
-            "UPDATE customers SET current_debt = $2 WHERE id = $1",
-            &[&customer_id, &new_debt],
-        )
-        .await
-        .map_err(|e| format!("فشل تحديث رصيد العميل: {}", e))?;
+        let new_debt = (cust.current_debt - total_amount).max(dec!(0)).round_dp(2);
+        let mut active_cust: customers::ActiveModel = cust.into();
+        active_cust.current_debt = Set(new_debt);
+        active_cust
+            .update(&tx)
+            .await
+            .map_err(|e| format!("فشل تحديث رصيد العميل: {}", e))?;
     } else {
-        let pm_row = tx
-            .query_opt(
-                "SELECT pm.id, pm.treasury_account_id, ta.balance::text
-                 FROM payment_methods pm
-                 JOIN treasury_accounts ta ON ta.id = pm.treasury_account_id
-                 WHERE pm.code = $1 AND pm.is_active = true
-                 FOR UPDATE OF ta",
-                &[&req.refund_method],
-            )
+        let pm = payment_methods::Entity::find()
+            .filter(payment_methods::Column::Code.eq(&req.refund_method))
+            .filter(payment_methods::Column::IsActive.eq(true))
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في جلب طريقة الدفع: {}", e))?
             .ok_or_else(|| format!("طريقة الدفع '{}' غير مفعلة.", req.refund_method))?;
 
-        let payment_method_id: i32 = pm_row.get(0);
-        let treasury_account_id: i32 = pm_row.get(1);
-        let cur_bal = Decimal::from_str(&pm_row.get::<_, String>(2)).unwrap_or(dec!(0));
-        let new_bal = (cur_bal - total_amount).round_dp(2);
+        let ta = treasury_accounts::Entity::find_by_id(pm.treasury_account_id)
+            .one(&tx)
+            .await
+            .map_err(|e| format!("خطأ في جلب الخزينة: {}", e))?
+            .ok_or_else(|| "حساب الخزينة غير موجود.".to_string())?;
 
-        tx.execute(
-            "UPDATE treasury_accounts SET balance = $2, updated_at = NOW() WHERE id = $1",
-            &[&treasury_account_id, &new_bal],
-        )
-        .await
-        .map_err(|e| format!("فشل خصم مبلغ المرتجع من الخزينة: {}", e))?;
+        let ta_id = ta.id;
+        let new_bal = (ta.balance - total_amount).round_dp(2);
+        let mut active_ta: treasury_accounts::ActiveModel = ta.into();
+        active_ta.balance = Set(new_bal);
+        active_ta.updated_at = Set(now_naive);
+        active_ta
+            .update(&tx)
+            .await
+            .map_err(|e| format!("فشل خصم مبلغ المرتجع من الخزينة: {}", e))?;
 
-        tx.execute(
-            "INSERT INTO treasury_transactions
-             (treasury_account_id, payment_method_id, daily_closing_id, tx_type, category, amount, balance_after, reference_type, reference_id, external_ref_number, description, created_by_user_id)
-             VALUES ($1, $2, $3, 'outflow'::treasury_tx_type, 'sales_return', $4, $5, 'sales_return', $6, $7, $8, $9)",
-            &[
-                &treasury_account_id,
-                &payment_method_id,
-                &shift_id,
-                &total_amount,
-                &new_bal,
-                &return_id,
-                &req.reference_number,
-                &format!("رد مبلغ مرتجع مبيعات {}", return_number),
-                &req.created_by_user_id,
-            ],
-        )
+        treasury_transactions::ActiveModel {
+            treasury_account_id: Set(ta_id),
+            payment_method_id: Set(Some(pm.id)),
+            daily_closing_id: Set(Some(shift_id)),
+            tx_type: Set(TreasuryTxType::Outflow),
+            category: Set("sales_return".to_string()),
+            amount: Set(total_amount),
+            balance_after: Set(new_bal),
+            reference_type: Set(Some("sales_return".to_string())),
+            reference_id: Set(Some(return_id)),
+            external_ref_number: Set(req.reference_number.clone()),
+            description: Set(Some(format!("رد مبلغ مرتجع مبيعات {}", return_number))),
+            created_by_user_id: Set(req.created_by_user_id),
+            ..Default::default()
+        }
+        .insert(&tx)
         .await
         .map_err(|e| format!("فشل تسجيل حركة الخزينة لمرتجع المبيعات: {}", e))?;
     }
@@ -513,7 +461,7 @@ pub async fn create_sales_return_db(
         total_amount,
         total_cost,
     )?;
-    let journal_entry_id = post_journal_entry_tx(
+    let journal_entry_id = post_journal_entry_sea(
         &tx,
         &je_number,
         "sales_return",
@@ -534,13 +482,13 @@ pub async fn create_sales_return_db(
         return_number,
         daily_closing_id: shift_id,
         journal_entry_id,
-        total_amount: total_amount.to_string(),
+        total_amount: fmt_dec2(total_amount),
         refund_method: req.refund_method,
     })
 }
 
 // ==========================================
-// 2. مرتجع المشتريات (Purchase Return)
+// 2. مرتجع المشتريات (Purchase Return — SeaORM)
 // ==========================================
 
 pub async fn create_purchase_return_db(
@@ -550,27 +498,24 @@ pub async fn create_purchase_return_db(
         return Err("لا يمكن اعتماد مرتجع مشتريات بدون أصناف.".to_string());
     }
 
-    let mut client = connect_db().await?;
-    ensure_accounting_schema(&client).await?;
-
-    let tx = client
-        .transaction()
+    ensure_accounting_schema_sea().await?;
+    let db = connect_sea_orm().await?;
+    let tx = db
+        .begin()
         .await
         .map_err(|e| format!("فشل بدء معاملة مرتجع المشتريات: {}", e))?;
 
     let warehouse_id = match req.warehouse_id {
         Some(id) => id,
-        None => {
-            let wh = tx
-                .query_opt(
-                    "SELECT id FROM warehouses WHERE is_active = true ORDER BY is_main DESC, id ASC LIMIT 1",
-                    &[],
-                )
-                .await
-                .map_err(|e| format!("خطأ في جلب المخزن: {}", e))?
-                .ok_or_else(|| "لا يوجد مخزن مفعّل.".to_string())?;
-            wh.get(0)
-        }
+        None => warehouses::Entity::find()
+            .filter(warehouses::Column::IsActive.eq(true))
+            .order_by_desc(warehouses::Column::IsMain)
+            .order_by_asc(warehouses::Column::Id)
+            .one(&tx)
+            .await
+            .map_err(|e| format!("خطأ في جلب المخزن: {}", e))?
+            .ok_or_else(|| "لا يوجد مخزن مفعّل.".to_string())?
+            .id,
     };
 
     struct ResolvedPurchaseRet {
@@ -588,40 +533,41 @@ pub async fn create_purchase_return_db(
         let qty = parse_positive_decimal(&item.quantity, "item.quantity")?;
         let unit_cost = parse_positive_decimal(&item.unit_price, "item.unitCost")?;
 
-        let prod_row = tx
-            .query_opt(
-                "SELECT name FROM products WHERE id = $1",
-                &[&item.product_id],
-            )
+        let prod = products::Entity::find_by_id(item.product_id)
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في قراءة الصنف: {}", e))?
             .ok_or_else(|| format!("الصنف رقم {} غير موجود.", item.product_id))?;
-
-        let product_name: String = prod_row.get(0);
+        let product_name = prod.name;
 
         if let Some(orig_id) = req.original_purchase_id {
-            let pur_row = tx
-                .query_opt(
-                    "SELECT COALESCE(SUM(quantity), 0)::text FROM purchase_invoice_items WHERE purchase_invoice_id = $1 AND product_id = $2",
-                    &[&orig_id, &item.product_id],
-                )
+            let pur_items = purchase_invoice_items::Entity::find()
+                .filter(purchase_invoice_items::Column::PurchaseInvoiceId.eq(orig_id))
+                .filter(purchase_invoice_items::Column::ProductId.eq(item.product_id))
+                .all(&tx)
                 .await
                 .map_err(|e| format!("خطأ في فحص فاتورة الشراء الأصلية: {}", e))?;
-            let orig_qty = pur_row
-                .map(|r| Decimal::from_str(&r.get::<_, String>(0)).unwrap_or(dec!(0)))
-                .unwrap_or(dec!(0));
+            let orig_qty: Decimal = pur_items.iter().map(|i| i.quantity).sum();
 
-            let ret_row = tx
-                .query_one(
-                    "SELECT COALESCE(SUM(pri.quantity), 0)::text
-                     FROM purchase_return_items pri
-                     JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
-                     WHERE pr.original_purchase_id = $1 AND pri.product_id = $2",
-                    &[&orig_id, &item.product_id],
-                )
+            let prev_rets = purchase_returns::Entity::find()
+                .filter(purchase_returns::Column::OriginalPurchaseId.eq(orig_id))
+                .all(&tx)
                 .await
                 .map_err(|e| format!("خطأ في فحص مرتجعات الشراء السابقة: {}", e))?;
-            let already_ret = Decimal::from_str(&ret_row.get::<_, String>(0)).unwrap_or(dec!(0));
+            let prev_ids: Vec<i32> = prev_rets.iter().map(|r| r.id).collect();
+            let already_ret: Decimal = if prev_ids.is_empty() {
+                dec!(0)
+            } else {
+                purchase_return_items::Entity::find()
+                    .filter(purchase_return_items::Column::PurchaseReturnId.is_in(prev_ids))
+                    .filter(purchase_return_items::Column::ProductId.eq(item.product_id))
+                    .all(&tx)
+                    .await
+                    .map_err(|e| format!("خطأ في فحص بنود مرتجعات الشراء السابقة: {}", e))?
+                    .iter()
+                    .map(|ri| ri.quantity)
+                    .sum()
+            };
 
             validate_return_quantity(qty, already_ret, orig_qty, &product_name)?;
         }
@@ -642,56 +588,47 @@ pub async fn create_purchase_return_db(
     let now_ts = Utc::now().format("%Y%m%d%H%M%S%3f").to_string();
     let return_number = format!("PRET-{}", now_ts);
 
-    let ret_row = tx
-        .query_one(
-            "INSERT INTO purchase_returns
-             (return_number, original_purchase_id, supplier_id, warehouse_id, settlement_method, total_amount, reference_number, notes, created_by_user_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-             RETURNING id",
-            &[
-                &return_number,
-                &req.original_purchase_id,
-                &req.supplier_id,
-                &warehouse_id,
-                &req.settlement_method,
-                &total_amount,
-                &req.reference_number,
-                &req.notes,
-                &req.created_by_user_id,
-            ],
-        )
-        .await
-        .map_err(|e| format!("فشل حفظ مرتجع المشتريات: {}", e))?;
+    let inserted_ret = purchase_returns::ActiveModel {
+        return_number: Set(return_number.clone()),
+        original_purchase_id: Set(req.original_purchase_id),
+        supplier_id: Set(req.supplier_id),
+        warehouse_id: Set(warehouse_id),
+        settlement_method: Set(req.settlement_method.clone()),
+        total_amount: Set(total_amount),
+        reference_number: Set(req.reference_number.clone()),
+        notes: Set(req.notes.clone()),
+        created_by_user_id: Set(req.created_by_user_id),
+        ..Default::default()
+    }
+    .insert(&tx)
+    .await
+    .map_err(|e| format!("فشل حفظ مرتجع المشتريات: {}", e))?;
 
-    let return_id: i32 = ret_row.get(0);
+    let return_id = inserted_ret.id;
+    let now_naive = Local::now().naive_local();
 
     for item in &resolved {
-        tx.execute(
-            "INSERT INTO purchase_return_items
-             (purchase_return_id, product_id, quantity, unit_cost, line_total)
-             VALUES ($1, $2, $3, $4, $5)",
-            &[
-                &return_id,
-                &item.product_id,
-                &item.quantity,
-                &item.unit_cost,
-                &item.line_total,
-            ],
-        )
+        purchase_return_items::ActiveModel {
+            purchase_return_id: Set(return_id),
+            product_id: Set(item.product_id),
+            quantity: Set(item.quantity),
+            unit_cost: Set(item.unit_cost),
+            line_total: Set(item.line_total),
+            ..Default::default()
+        }
+        .insert(&tx)
         .await
         .map_err(|e| format!("فشل حفظ بند مرتجع المشتريات: {}", e))?;
 
-        let stock_row = tx
-            .query_opt(
-                "SELECT id, quantity::text FROM warehouse_stock WHERE warehouse_id = $1 AND product_id = $2 FOR UPDATE",
-                &[&warehouse_id, &item.product_id],
-            )
+        let st = warehouse_stock::Entity::find()
+            .filter(warehouse_stock::Column::WarehouseId.eq(warehouse_id))
+            .filter(warehouse_stock::Column::ProductId.eq(item.product_id))
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في قراءة المخزون: {}", e))?
             .ok_or_else(|| format!("لا يوجد رصيد مخزني للصنف '{}'.", item.product_name))?;
 
-        let stock_id: i32 = stock_row.get(0);
-        let cur = Decimal::from_str(&stock_row.get::<_, String>(1)).unwrap_or(dec!(0));
+        let cur = st.quantity;
         let new_qty = (cur - item.quantity).round_dp(3);
         if new_qty < dec!(0) {
             return Err(format!(
@@ -700,28 +637,30 @@ pub async fn create_purchase_return_db(
             ));
         }
 
-        tx.execute(
-            "UPDATE warehouse_stock SET quantity = $2, updated_at = NOW() WHERE id = $1",
-            &[&stock_id, &new_qty],
-        )
-        .await
-        .map_err(|e| format!("فشل خصم المخزون لمرتجع الشراء: {}", e))?;
+        let mut active_st: warehouse_stock::ActiveModel = st.into();
+        active_st.quantity = Set(new_qty);
+        active_st.updated_at = Set(now_naive);
+        active_st
+            .update(&tx)
+            .await
+            .map_err(|e| format!("فشل خصم المخزون لمرتجع الشراء: {}", e))?;
 
-        let qty_change = -item.quantity;
-        tx.execute(
-            "INSERT INTO stock_movements
-             (warehouse_id, product_id, movement_type, quantity_change, quantity_after, reference_type, reference_id, notes, created_by_user_id)
-             VALUES ($1, $2, 'return_out'::stock_movement_type, $3, $4, 'purchase_return', $5, $6, $7)",
-            &[
-                &warehouse_id,
-                &item.product_id,
-                &qty_change,
-                &new_qty,
-                &return_id,
-                &format!("مرتجع مشتريات {} ({})", return_number, item.product_name),
-                &req.created_by_user_id,
-            ],
-        )
+        stock_movements::ActiveModel {
+            warehouse_id: Set(warehouse_id),
+            product_id: Set(item.product_id),
+            movement_type: Set(StockMovementType::ReturnOut),
+            quantity_change: Set(-item.quantity),
+            quantity_after: Set(new_qty),
+            reference_type: Set(Some("purchase_return".to_string())),
+            reference_id: Set(Some(return_id)),
+            notes: Set(Some(format!(
+                "مرتجع مشتريات {} ({})",
+                return_number, item.product_name
+            ))),
+            created_by_user_id: Set(req.created_by_user_id),
+            ..Default::default()
+        }
+        .insert(&tx)
         .await
         .map_err(|e| format!("فشل تسجيل حركة المخزون: {}", e))?;
     }
@@ -730,63 +669,63 @@ pub async fn create_purchase_return_db(
         let supplier_id = req.supplier_id.ok_or_else(|| {
             "تسوية مرتجع المشتريات من حساب المورد تتطلب تحديد المورد.".to_string()
         })?;
-        let sup_row = tx
-            .query_opt(
-                "SELECT current_balance::text FROM suppliers WHERE id = $1 FOR UPDATE",
-                &[&supplier_id],
-            )
+        let sup = suppliers::Entity::find_by_id(supplier_id)
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في قراءة رصيد المورد: {}", e))?
             .ok_or_else(|| "المورد غير موجود.".to_string())?;
-        let cur_bal = Decimal::from_str(&sup_row.get::<_, String>(0)).unwrap_or(dec!(0));
-        let new_bal = (cur_bal - total_amount).max(dec!(0)).round_dp(2);
-        tx.execute(
-            "UPDATE suppliers SET current_balance = $2 WHERE id = $1",
-            &[&supplier_id, &new_bal],
-        )
-        .await
-        .map_err(|e| format!("فشل تحديث رصيد المورد: {}", e))?;
+        let new_bal = (sup.current_balance - total_amount)
+            .max(dec!(0))
+            .round_dp(2);
+        let mut active_sup: suppliers::ActiveModel = sup.into();
+        active_sup.current_balance = Set(new_bal);
+        active_sup
+            .update(&tx)
+            .await
+            .map_err(|e| format!("فشل تحديث رصيد المورد: {}", e))?;
     } else {
-        let pm_row = tx
-            .query_opt(
-                "SELECT pm.id, pm.treasury_account_id, ta.balance::text
-                 FROM payment_methods pm
-                 JOIN treasury_accounts ta ON ta.id = pm.treasury_account_id
-                 WHERE pm.code = $1 AND pm.is_active = true
-                 FOR UPDATE OF ta",
-                &[&req.settlement_method],
-            )
+        let pm = payment_methods::Entity::find()
+            .filter(payment_methods::Column::Code.eq(&req.settlement_method))
+            .filter(payment_methods::Column::IsActive.eq(true))
+            .one(&tx)
             .await
             .map_err(|e| format!("خطأ في جلب طريقة التسوية: {}", e))?
             .ok_or_else(|| format!("طريقة التسوية '{}' غير مفعلة.", req.settlement_method))?;
 
-        let payment_method_id: i32 = pm_row.get(0);
-        let treasury_account_id: i32 = pm_row.get(1);
-        let cur_bal = Decimal::from_str(&pm_row.get::<_, String>(2)).unwrap_or(dec!(0));
-        let new_bal = (cur_bal + total_amount).round_dp(2);
+        let ta = treasury_accounts::Entity::find_by_id(pm.treasury_account_id)
+            .one(&tx)
+            .await
+            .map_err(|e| format!("خطأ في جلب الخزينة: {}", e))?
+            .ok_or_else(|| "حساب الخزينة غير موجود.".to_string())?;
 
-        tx.execute(
-            "UPDATE treasury_accounts SET balance = $2, updated_at = NOW() WHERE id = $1",
-            &[&treasury_account_id, &new_bal],
-        )
-        .await
-        .map_err(|e| format!("فشل إضافة استرداد المشتريات للخزينة: {}", e))?;
+        let ta_id = ta.id;
+        let new_bal = (ta.balance + total_amount).round_dp(2);
+        let mut active_ta: treasury_accounts::ActiveModel = ta.into();
+        active_ta.balance = Set(new_bal);
+        active_ta.updated_at = Set(now_naive);
+        active_ta
+            .update(&tx)
+            .await
+            .map_err(|e| format!("فشل إضافة استرداد المشتريات للخزينة: {}", e))?;
 
-        tx.execute(
-            "INSERT INTO treasury_transactions
-             (treasury_account_id, payment_method_id, tx_type, category, amount, balance_after, reference_type, reference_id, external_ref_number, description, created_by_user_id)
-             VALUES ($1, $2, 'inflow'::treasury_tx_type, 'purchase_return', $3, $4, 'purchase_return', $5, $6, $7, $8)",
-            &[
-                &treasury_account_id,
-                &payment_method_id,
-                &total_amount,
-                &new_bal,
-                &return_id,
-                &req.reference_number,
-                &format!("استرداد نقدي لمرتجع مشتريات {}", return_number),
-                &req.created_by_user_id,
-            ],
-        )
+        treasury_transactions::ActiveModel {
+            treasury_account_id: Set(ta_id),
+            payment_method_id: Set(Some(pm.id)),
+            tx_type: Set(TreasuryTxType::Inflow),
+            category: Set("purchase_return".to_string()),
+            amount: Set(total_amount),
+            balance_after: Set(new_bal),
+            reference_type: Set(Some("purchase_return".to_string())),
+            reference_id: Set(Some(return_id)),
+            external_ref_number: Set(req.reference_number.clone()),
+            description: Set(Some(format!(
+                "استرداد نقدي لمرتجع مشتريات {}",
+                return_number
+            ))),
+            created_by_user_id: Set(req.created_by_user_id),
+            ..Default::default()
+        }
+        .insert(&tx)
         .await
         .map_err(|e| format!("فشل تسجيل حركة الخزينة لمرتجع المشتريات: {}", e))?;
     }
@@ -797,7 +736,7 @@ pub async fn create_purchase_return_db(
         &req.settlement_method,
         total_amount,
     )?;
-    let journal_entry_id = post_journal_entry_tx(
+    let journal_entry_id = post_journal_entry_sea(
         &tx,
         &je_number,
         "purchase_return",
@@ -817,109 +756,131 @@ pub async fn create_purchase_return_db(
         return_id,
         return_number,
         journal_entry_id,
-        total_amount: total_amount.to_string(),
+        total_amount: fmt_dec2(total_amount),
         settlement_method: req.settlement_method,
     })
 }
 
 pub async fn get_returns_bootstrap_data_db() -> Result<ReturnsBootstrapData, String> {
-    let client = connect_db().await?;
-    ensure_accounting_schema(&client).await?;
+    ensure_accounting_schema_sea().await?;
+    let db = connect_sea_orm().await?;
 
-    let sales_rows = client
-        .query(
-            "SELECT si.id, si.invoice_number, si.customer_id, c.name, si.total_amount::text, si.created_at::text
-             FROM sales_invoices si
-             LEFT JOIN customers c ON c.id = si.customer_id
-             WHERE si.status != 'cancelled'
-             ORDER BY si.id DESC LIMIT 30",
-            &[],
-        )
+    let cust_map: HashMap<i32, String> = customers::Entity::find()
+        .all(&db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
+
+    let sup_models = suppliers::Entity::find()
+        .filter(suppliers::Column::IsActive.eq(true))
+        .order_by_asc(suppliers::Column::Name)
+        .all(&db)
+        .await
+        .map_err(|e| format!("فشل جلب الموردين: {}", e))?;
+    let sup_map: HashMap<i32, String> = sup_models
+        .iter()
+        .map(|s| (s.id, s.name.clone()))
+        .collect();
+
+    let sales_models = sales_invoices::Entity::find()
+        .filter(sales_invoices::Column::Status.ne(InvoiceStatus::Cancelled))
+        .order_by_desc(sales_invoices::Column::Id)
+        .limit(30)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب فواتير المبيعات: {}", e))?;
 
-    let purchase_rows = client
-        .query(
-            "SELECT pi.id, pi.invoice_number, pi.supplier_id, s.name, pi.total_amount::text, pi.created_at::text
-             FROM purchase_invoices pi
-             LEFT JOIN suppliers s ON s.id = pi.supplier_id
-             WHERE pi.status != 'cancelled'
-             ORDER BY pi.id DESC LIMIT 30",
-            &[],
-        )
+    let purchase_models = purchase_invoices::Entity::find()
+        .filter(purchase_invoices::Column::Status.ne(InvoiceStatus::Cancelled))
+        .order_by_desc(purchase_invoices::Column::Id)
+        .limit(30)
+        .all(&db)
         .await
         .map_err(|e| format!("فشل جلب فواتير المشتريات: {}", e))?;
 
-    let supplier_rows = client
-        .query(
-            "SELECT id, name, current_balance::text FROM suppliers WHERE is_active = true ORDER BY name ASC",
-            &[],
-        )
+    let srets = sales_returns::Entity::find()
+        .order_by_desc(sales_returns::Column::CreatedAt)
+        .limit(30)
+        .all(&db)
         .await
-        .map_err(|e| format!("فشل جلب الموردين: {}", e))?;
+        .map_err(|e| format!("فشل جلب مرتجعات المبيعات: {}", e))?;
 
-    let recent_rows = client
-        .query(
-            "SELECT * FROM (
-                SELECT sr.id, sr.return_number, 'sales' AS return_type, c.name AS party_name,
-                       sr.refund_method AS method, sr.total_amount::text, sr.created_at::text, sr.notes
-                FROM sales_returns sr
-                LEFT JOIN customers c ON c.id = sr.customer_id
-                UNION ALL
-                SELECT pr.id, pr.return_number, 'purchase' AS return_type, s.name AS party_name,
-                       pr.settlement_method AS method, pr.total_amount::text, pr.created_at::text, pr.notes
-                FROM purchase_returns pr
-                LEFT JOIN suppliers s ON s.id = pr.supplier_id
-            ) r
-            ORDER BY created_at DESC LIMIT 30",
-            &[],
-        )
+    let prets = purchase_returns::Entity::find()
+        .order_by_desc(purchase_returns::Column::CreatedAt)
+        .limit(30)
+        .all(&db)
         .await
-        .map_err(|e| format!("فشل جلب سجل المرتجعات: {}", e))?;
+        .map_err(|e| format!("فشل جلب مرتجعات المشتريات: {}", e))?;
+
+    let mut combined: Vec<(chrono::DateTime<chrono::FixedOffset>, ReturnRecordDto)> =
+        Vec::with_capacity(srets.len() + prets.len());
+    for sr in srets {
+        combined.push((
+            sr.created_at,
+            ReturnRecordDto {
+                id: sr.id,
+                return_number: sr.return_number,
+                return_type: "sales".to_string(),
+                party_name: sr.customer_id.and_then(|cid| cust_map.get(&cid).cloned()),
+                method: sr.refund_method,
+                total_amount: fmt_dec2(sr.total_amount),
+                created_at: sr.created_at.to_rfc3339(),
+                notes: sr.notes,
+            },
+        ));
+    }
+    for pr in prets {
+        combined.push((
+            pr.created_at,
+            ReturnRecordDto {
+                id: pr.id,
+                return_number: pr.return_number,
+                return_type: "purchase".to_string(),
+                party_name: pr.supplier_id.and_then(|sid| sup_map.get(&sid).cloned()),
+                method: pr.settlement_method,
+                total_amount: fmt_dec2(pr.total_amount),
+                created_at: pr.created_at.to_rfc3339(),
+                notes: pr.notes,
+            },
+        ));
+    }
+    combined.sort_by(|a, b| b.0.cmp(&a.0));
+    let recent_returns: Vec<ReturnRecordDto> =
+        combined.into_iter().take(30).map(|(_, dto)| dto).collect();
 
     Ok(ReturnsBootstrapData {
-        sales_invoices: sales_rows
+        sales_invoices: sales_models
             .into_iter()
-            .map(|r| InvoiceForReturnDto {
-                id: r.get(0),
-                invoice_number: r.get(1),
-                party_id: r.get(2),
-                party_name: r.get(3),
-                total_amount: r.get(4),
-                created_at: r.get(5),
+            .map(|si| InvoiceForReturnDto {
+                id: si.id,
+                invoice_number: si.invoice_number,
+                party_id: si.customer_id,
+                party_name: si.customer_id.and_then(|cid| cust_map.get(&cid).cloned()),
+                total_amount: fmt_dec2(si.total_amount),
+                created_at: si.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             })
             .collect(),
-        purchase_invoices: purchase_rows
+        purchase_invoices: purchase_models
             .into_iter()
-            .map(|r| InvoiceForReturnDto {
-                id: r.get(0),
-                invoice_number: r.get(1),
-                party_id: r.get(2),
-                party_name: r.get(3),
-                total_amount: r.get(4),
-                created_at: r.get(5),
+            .map(|pi| InvoiceForReturnDto {
+                id: pi.id,
+                invoice_number: pi.invoice_number,
+                party_id: pi.supplier_id,
+                party_name: pi.supplier_id.and_then(|sid| sup_map.get(&sid).cloned()),
+                total_amount: fmt_dec2(pi.total_amount),
+                created_at: pi.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             })
             .collect(),
-        suppliers: supplier_rows
+        suppliers: sup_models
             .into_iter()
-            .map(|r| SupplierDto {
-                id: r.get(0),
-                name: r.get(1),
-                current_balance: r.get(2),
+            .map(|s| SupplierDto {
+                id: s.id,
+                name: s.name,
+                current_balance: fmt_dec2(s.current_balance),
             })
             .collect(),
-        recent_returns: recent_rows
-            .into_iter()
-            .map(|r| ReturnRecordDto {
-                id: r.get(0),
-                return_number: r.get(1),
-                return_type: r.get(2),
-                party_name: r.get(3),
-                method: r.get(4),
-                total_amount: r.get(5),
-                created_at: r.get(6),
-                notes: r.get(7),
-            })
-            .collect(),
+        recent_returns,
     })
 }

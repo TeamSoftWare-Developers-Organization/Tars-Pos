@@ -1,3 +1,4 @@
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use std::env;
 use tokio_postgres::{Client, NoTls};
 
@@ -36,6 +37,35 @@ pub async fn connect_db() -> Result<Client, String> {
     });
 
     Ok(client)
+}
+
+/// إنشاء اتصال SeaORM (Type-safe ORM) مع قاعدة بيانات PostgreSQL (tars_pos_db)
+pub async fn connect_sea_orm() -> Result<DatabaseConnection, String> {
+    let _ = dotenvy::dotenv();
+    let database_url = env::var("DATABASE_URL").map_err(|_| {
+        "متغير البيئة DATABASE_URL غير موجود في ملف .env".to_string()
+    })?;
+
+    let mut opt = ConnectOptions::new(database_url);
+    opt.max_connections(5)
+        .min_connections(1)
+        .sqlx_logging(false);
+
+    Database::connect(opt).await.map_err(|e| {
+        let diag = crate::embedded_pg::get_last_pg_diagnostic()
+            .map(|d| format!(" | تشخيص المدمج: {}", d))
+            .unwrap_or_default();
+        format!(
+            "فشل اتصال SeaORM بقاعدة بيانات tars_pos_db: {}{}",
+            e, diag
+        )
+    })
+}
+
+/// ضمان تهيئة الجداول المحاسبية قبل تشغيل أوامر SeaORM
+pub async fn ensure_accounting_schema_sea() -> Result<(), String> {
+    let client = connect_db().await?;
+    ensure_accounting_schema(&client).await
 }
 
 /// قراءة إعداد رقمي من جدول system_settings مع قيمة افتراضية آمنة

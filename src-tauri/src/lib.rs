@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod embedded_pg;
+pub mod entities;
 pub mod licensing;
 pub mod validations;
 pub mod financial_validator;

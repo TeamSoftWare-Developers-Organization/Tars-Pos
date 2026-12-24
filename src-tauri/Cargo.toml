@@ -1,6 +1,6 @@
 [package]
 name = "tars-pos"
-version = "1.0.42"
+version = "1.0.43"
 description = "Tars POS (تَرس POS) — Rust Core & Tauri Backend"
 authors = ["Tars POS Team"]
 edition = "2021"
@@ -25,6 +25,7 @@ rust_decimal = { version = "1.36", features = ["serde-with-str", "db-tokio-postg
 rust_decimal_macros = "1.36"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs"] }
 tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
+sea-orm = { version = "1.1", features = ["sqlx-postgres", "runtime-tokio-rustls", "with-chrono", "with-rust_decimal", "macros"] }
 argon2 = "0.5"
 password-hash = { version = "0.5", features = ["std"] }
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
