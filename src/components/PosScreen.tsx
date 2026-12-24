@@ -609,10 +609,19 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             )}
           </div>
 
-          <div className="grid auto-rows-fr grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {paginatedProducts.map((product) => {
-              const qtyNum = Number(product.stockQuantity);
-              const minNum = Number(product.minStockAlert);
+              const qtyNum = Math.max(0, Number(product.stockQuantity) || 0);
+              const minNum = Number(product.minStockAlert) || 0;
+              const unitsPerBox = Number(product.unitsPerBox) || 1;
+              const hasBoxes = unitsPerBox > 1;
+              const fullBoxes = hasBoxes ? Math.floor(qtyNum / unitsPerBox) : 0;
+              const remPieces = hasBoxes
+                ? Math.round((qtyNum - fullBoxes * unitsPerBox) * 1000) / 1000
+                : qtyNum;
+              const fmtQty = (n: number) =>
+                Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/, "");
+              const unitLabel = formatUnitLabel(product.unit);
               const isOut = product.productType !== "service" && qtyNum <= 0;
               const isLow =
                 product.productType !== "service" && qtyNum > 0 && qtyNum <= minNum;
@@ -621,41 +630,85 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   key={product.id}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="aspect-square h-full w-full overflow-hidden flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-2.5 text-right shadow-sm transition hover:border-amber-500 hover:shadow active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                  className="flex min-h-[168px] w-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
                 >
-                  <div className="min-h-0 w-full flex-1 overflow-hidden">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        {product.sku}
-                      </span>
+                  <div className="w-full space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {product.sku}
+                        </span>
+                        {product.categoryName && (
+                          <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                            {product.categoryName}
+                          </span>
+                        )}
+                      </div>
                       {isOut ? (
-                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
-                          نفذت
+                        <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          نفذت الكمية
                         </span>
                       ) : isLow ? (
-                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                          منخفض ({product.stockQuantity})
+                        <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          مخزون منخفض
                         </span>
                       ) : (
-                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                          {product.stockQuantity} {formatUnitLabel(product.unit)}
+                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                          متوفر
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-1.5 line-clamp-2 overflow-hidden text-xs font-bold leading-snug text-slate-900 dark:text-white">
+
+                    <h3 className="text-sm font-extrabold leading-snug text-slate-900 dark:text-white">
                       {product.name}
                     </h3>
-                    {Number(product.unitsPerBox) > 1 && (
-                      <p className="mt-0.5 truncate text-[10px] font-semibold text-sky-700 dark:text-sky-400">
-                        صندوق = {product.unitsPerBox} {formatUnitLabel(product.unit)}
-                      </p>
+
+                    {product.productType !== "service" && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-50 p-2 text-[11px] dark:bg-slate-800/60">
+                        <div className="flex flex-col">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            عدد القطع
+                          </span>
+                          <span className="font-mono font-extrabold text-slate-800 dark:text-slate-100">
+                            {fmtQty(qtyNum)} {unitLabel}
+                          </span>
+                        </div>
+                        <div className="flex flex-col border-r border-slate-200 pr-2 dark:border-slate-700">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            عدد الصناديق
+                          </span>
+                          <span className="font-mono font-extrabold text-sky-700 dark:text-sky-300">
+                            {hasBoxes ? (
+                              <>
+                                {fullBoxes} صندوق
+                                {remPieces > 0 ? ` (+${fmtQty(remPieces)})` : ""}
+                              </>
+                            ) : (
+                              "0 صندوق"
+                            )}
+                          </span>
+                        </div>
+                        {hasBoxes && (
+                          <div className="col-span-2 flex flex-wrap items-center justify-between gap-1 border-t border-slate-200 pt-1 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                            <span>
+                              سعة الصندوق: {fmtQty(unitsPerBox)} {unitLabel}
+                            </span>
+                            {product.boxSellingPrice && (
+                              <span className="font-bold text-sky-700 dark:text-sky-300">
+                                سعر الصندوق: {product.boxSellingPrice} د.ل
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <div className="mt-auto flex w-full shrink-0 items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+
+                  <div className="mt-2.5 flex w-full shrink-0 items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
                     <span className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
                       {product.sellingPrice} د.ل
                     </span>
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                    <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
                       + إضافة
                     </span>
                   </div>
