@@ -1,3 +1,4 @@
+use crate::commands::daily_closing::daily_closing_has_activity;
 use crate::commands::operations::post_journal_entry_sea;
 use crate::db::{connect_sea_orm, ensure_accounting_schema_sea};
 use crate::entities::daily_closings::{self, ShiftStatus};
@@ -261,6 +262,13 @@ async fn require_open_shift_sales_sea<C: ConnectionTrait>(
             ));
         }
         if bdate != today {
+            if !daily_closing_has_activity(tx, shift_id).await {
+                let mut active: daily_closings::ActiveModel = dc.into();
+                active.business_date = Set(Some(today));
+                active.opened_at = Set(Local::now().naive_local());
+                let _ = active.update(tx).await;
+                return Ok(shift_id);
+            }
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق وترحيل يومية {} أولاً قبل بدء عمليات اليوم ({}).",
                 bdate, bdate, today
@@ -274,17 +282,25 @@ async fn require_open_shift_sales_sea<C: ConnectionTrait>(
         .await
         .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
     {
+        let dc_id = dc.id;
         let bdate = dc
             .business_date
             .clone()
             .unwrap_or_else(|| dc.opened_at.format("%Y-%m-%d").to_string());
         if bdate != today {
+            if !daily_closing_has_activity(tx, dc_id).await {
+                let mut active: daily_closings::ActiveModel = dc.into();
+                active.business_date = Set(Some(today));
+                active.opened_at = Set(Local::now().naive_local());
+                let _ = active.update(tx).await;
+                return Ok(dc_id);
+            }
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق وترحيل يومية {} أولاً قبل بدء عمليات اليوم ({}).",
                 bdate, bdate, today
             ));
         }
-        Ok(dc.id)
+        Ok(dc_id)
     } else {
         let last_closed_balance = daily_closings::Entity::find()
             .filter(daily_closings::Column::Status.eq(ShiftStatus::Closed))
@@ -1087,6 +1103,22 @@ pub async fn open_daily_shift_db(
             .clone()
             .unwrap_or_else(|| dc.opened_at.format("%Y-%m-%d").to_string());
         if bdate != today {
+            if !daily_closing_has_activity(&db, dc.id).await {
+                let mut active: daily_closings::ActiveModel = dc.into();
+                active.business_date = Set(Some(today.clone()));
+                active.opened_at = Set(Local::now().naive_local());
+                let updated = active
+                    .update(&db)
+                    .await
+                    .map_err(|e| format!("تعذر تحديث تاريخ اليومية الفارغة: {}", e))?;
+                return Ok(OpenShiftDto {
+                    id: updated.id,
+                    business_date: today,
+                    opening_cash_balance: fmt_dec2(updated.opening_cash_balance),
+                    status: updated.status.as_str().to_string(),
+                    opened_at: updated.opened_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+                });
+            }
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً قبل فتح يومية اليوم ({}).",
                 bdate, bdate, today

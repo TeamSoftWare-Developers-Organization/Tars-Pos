@@ -1,5 +1,8 @@
 use crate::db::{connect_sea_orm, ensure_accounting_schema_sea};
 use crate::entities::daily_closings::{self, ShiftStatus};
+use crate::entities::{
+    customer_receipts, sales_invoices, sales_returns, transport_expenses, treasury_transactions,
+};
 use crate::financial_validator::compute_shift_cash_metrics;
 use chrono::Local;
 use rust_decimal::Decimal;
@@ -74,6 +77,64 @@ fn fmt_dec2(d: Decimal) -> String {
 
 fn fmt_naive_dt(dt: chrono::NaiveDateTime) -> String {
     dt.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// التحقق عبر SeaORM مما إذا كانت اليومية تحتوي فعلياً على أي حركة (مبيعات، خزينة، سندات قبض، مرتجعات، أو مصروفات نقل)
+pub(crate) async fn daily_closing_has_activity<C: ConnectionTrait>(
+    db: &C,
+    daily_closing_id: i32,
+) -> bool {
+    let has_sales = sales_invoices::Entity::find()
+        .filter(sales_invoices::Column::DailyClosingId.eq(daily_closing_id))
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if has_sales {
+        return true;
+    }
+
+    let has_treasury = treasury_transactions::Entity::find()
+        .filter(treasury_transactions::Column::DailyClosingId.eq(daily_closing_id))
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if has_treasury {
+        return true;
+    }
+
+    let has_receipts = customer_receipts::Entity::find()
+        .filter(customer_receipts::Column::DailyClosingId.eq(daily_closing_id))
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if has_receipts {
+        return true;
+    }
+
+    let has_returns = sales_returns::Entity::find()
+        .filter(sales_returns::Column::DailyClosingId.eq(daily_closing_id))
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if has_returns {
+        return true;
+    }
+
+    transport_expenses::Entity::find()
+        .filter(transport_expenses::Column::DailyClosingId.eq(daily_closing_id))
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 /// توحيد أي يوميات مفتوحة مكررة على اليومية النشطة عبر SeaORM لمنع ضياع أي مبيعات أو حركات
@@ -657,13 +718,23 @@ pub async fn get_active_daily_closing_snapshot_db() -> Result<ActiveDailyClosing
 
     let daily_closing_id = active_model.id;
     let opening_cash = active_model.opening_cash_balance;
-    let active_bdate = active_model
+    let mut active_bdate = active_model
         .business_date
         .clone()
         .unwrap_or_else(|| active_model.opened_at.format("%Y-%m-%d").to_string());
 
     // توحيد أي سجلات مفتوحة مكررة أخرى على نفس اليومية النشطة
     consolidate_duplicate_open_closings(&db, daily_closing_id).await;
+
+    // إذا كانت اليومية المفتوحة من يوم سابق ولكنها فارغة تماماً (0 عمليات)، قم بترحيل تاريخها تلقائياً لليوم الحالي حتى لا تعيق البيع
+    if active_bdate != local_today && !daily_closing_has_activity(&db, daily_closing_id).await {
+        let mut rollover: daily_closings::ActiveModel = active_model.into();
+        rollover.business_date = Set(Some(local_today.clone()));
+        rollover.opened_at = Set(Local::now().naive_local());
+        if rollover.update(&db).await.is_ok() {
+            active_bdate = local_today.clone();
+        }
+    }
 
     let open_snapshot = collect_closing_snapshot_for_id(
         &db,

@@ -1,3 +1,4 @@
+use crate::commands::daily_closing::daily_closing_has_activity;
 use crate::commands::operations::post_journal_entry_sea;
 use crate::db::{connect_sea_orm, ensure_accounting_schema_sea};
 use crate::entities::daily_closings::{self, ShiftStatus};
@@ -143,6 +144,13 @@ pub(crate) async fn require_open_shift_sea<C: ConnectionTrait>(
             return Err("اليومية مغلقة ولا يمكن تسجيل العملية عليها.".to_string());
         }
         if bdate != today {
+            if !daily_closing_has_activity(tx, shift_id).await {
+                let mut active: daily_closings::ActiveModel = dc.into();
+                active.business_date = Set(Some(today));
+                active.opened_at = Set(Local::now().naive_local());
+                let _ = active.update(tx).await;
+                return Ok(shift_id);
+            }
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً.",
                 bdate, bdate
@@ -156,17 +164,25 @@ pub(crate) async fn require_open_shift_sea<C: ConnectionTrait>(
         .await
         .map_err(|e| format!("خطأ في البحث عن اليومية النشطة: {}", e))?
     {
+        let dc_id = dc.id;
         let bdate = dc
             .business_date
             .clone()
             .unwrap_or_else(|| dc.opened_at.format("%Y-%m-%d").to_string());
         if bdate != today {
+            if !daily_closing_has_activity(tx, dc_id).await {
+                let mut active: daily_closings::ActiveModel = dc.into();
+                active.business_date = Set(Some(today));
+                active.opened_at = Set(Local::now().naive_local());
+                let _ = active.update(tx).await;
+                return Ok(dc_id);
+            }
             return Err(format!(
                 "توجد يومية سابقة مفتوحة بتاريخ {}. يرجى إغلاق يومية {} أولاً.",
                 bdate, bdate
             ));
         }
-        Ok(dc.id)
+        Ok(dc_id)
     } else {
         let created = daily_closings::ActiveModel {
             business_date: Set(Some(today)),
