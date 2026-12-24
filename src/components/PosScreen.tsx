@@ -609,18 +609,23 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {paginatedProducts.map((product) => {
               const qtyNum = Math.max(0, Number(product.stockQuantity) || 0);
               const minNum = Number(product.minStockAlert) || 0;
-              const unitsPerBox = Number(product.unitsPerBox) || 1;
+              const rawBox = Number(product.unitsPerBox);
+              const unitsPerBox = Number.isFinite(rawBox) && rawBox > 0 ? rawBox : 0;
               const hasBoxes = unitsPerBox > 1;
               const fullBoxes = hasBoxes ? Math.floor(qtyNum / unitsPerBox) : 0;
               const remPieces = hasBoxes
                 ? Math.round((qtyNum - fullBoxes * unitsPerBox) * 1000) / 1000
                 : qtyNum;
               const fmtQty = (n: number) =>
-                Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/, "");
+                Number.isFinite(n)
+                  ? Number.isInteger(n)
+                    ? String(n)
+                    : n.toFixed(3).replace(/\.?0+$/, "")
+                  : "0";
               const unitLabel = formatUnitLabel(product.unit);
               const isOut = product.productType !== "service" && qtyNum <= 0;
               const isLow =
@@ -630,13 +635,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   key={product.id}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="flex min-h-[168px] w-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
+                  className="flex h-full min-h-[168px] w-full flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white p-3 text-right shadow-sm transition hover:border-amber-500 hover:shadow-md active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500"
                 >
                   <div className="w-full space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                           {product.sku}
+                          {product.barcode ? ` • ${product.barcode}` : ""}
                         </span>
                         {product.categoryName && (
                           <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
@@ -659,7 +665,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                       )}
                     </div>
 
-                    <h3 className="text-sm font-extrabold leading-snug text-slate-900 dark:text-white">
+                    <h3 className="line-clamp-2 overflow-hidden text-sm font-extrabold leading-snug text-slate-900 dark:text-white">
                       {product.name}
                     </h3>
 
@@ -684,7 +690,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                                 {remPieces > 0 ? ` (+${fmtQty(remPieces)})` : ""}
                               </>
                             ) : (
-                              "0 صندوق"
+                              "قطاعي فقط"
                             )}
                           </span>
                         </div>
